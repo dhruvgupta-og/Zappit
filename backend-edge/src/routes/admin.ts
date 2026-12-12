@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { getPrisma } from '../db';
 import { AuthUser } from '../auth';
 import { sendExpoPushNotification } from '../push';
+import { invalidateCache } from '../cache';
 
 const admin = new Hono<{ Bindings: { DB: D1Database }; Variables: { user: AuthUser } }>();
 
@@ -416,6 +417,18 @@ admin.post('/menu', async (c) => {
     const prisma = getPrisma(c.env.DB);
     const id = data.id || data._id || `item_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
 
+    // Store owners can only create or edit items of their own store
+    if (user.role === 'store_owner') {
+      const existingItem = await prisma.menuItem.findUnique({ where: { id } });
+      if (existingItem && existingItem.storeId !== user.staff_store_id) {
+        return c.json({ success: false, error: 'Forbidden: Item does not belong to your store' }, 403);
+      }
+      const targetStoreId = data.store_id || data.storeId;
+      if (!existingItem && targetStoreId !== user.staff_store_id) {
+        return c.json({ success: false, error: 'Forbidden: You can only add items to your own store' }, 403);
+      }
+    }
+
     const updateData: any = {};
     if (data.name !== undefined) updateData.name = data.name;
     if (data.price !== undefined && !isNaN(Number(data.price))) updateData.price = Number(data.price);
@@ -446,6 +459,243 @@ admin.post('/menu', async (c) => {
   } catch (err: any) {
     return c.json({ success: false, error: err.message }, 500);
   }
+});
+
+// ── Admin CRUD routes used by the partner app (ported from the Express backend) ──
+
+const newId = (prefix: string) => `${prefix}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+
+// GET /api/admin/colleges (admin)
+admin.get('/colleges', async (c) => {
+  try {
+    const user = c.get('user');
+    if (user?.role !== 'admin') return c.json({ success: false, error: 'Forbidden' }, 403);
+    const prisma = getPrisma(c.env.DB);
+    const colleges = await prisma.college.findMany({ include: { blocks: true } });
+    return c.json({
+      success: true,
+      colleges: colleges.map((col) => ({
+        id: col.id,
+        _id: col.id,
+        name: col.name,
+        city: col.city,
+        isActive: col.isActive,
+        blocks: col.blocks.map((b) => ({ id: b.id, name: b.name, deliveryFee: b.deliveryFee })),
+      })),
+    });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+// POST /api/admin/colleges (admin) - create or update, including its blocks
+admin.post('/colleges', async (c) => {
+  try {
+    const user = c.get('user');
+    if (user?.role !== 'admin') return c.json({ success: false, error: 'Forbidden' }, 403);
+    const data = await c.req.json();
+    const prisma = getPrisma(c.env.DB);
+    const id = data.id || data._id || newId('college');
+
+    const fields: any = {};
+    if (data.name !== undefined) fields.name = String(data.name);
+    if (data.city !== undefined) fields.city = data.city;
+    if (data.isActive !== undefined) fields.isActive = data.isActive !== false;
+
+    const college = await prisma.college.upsert({
+      where: { id },
+      create: { id, name: fields.name || 'College', city: fields.city ?? null, isActive: fields.isActive ?? true },
+      update: fields,
+    });
+
+    if (Array.isArray(data.blocks)) {
+      await prisma.block.deleteMany({ where: { collegeId: id } });
+      for (const b of data.blocks) {
+        if (!b?.name) continue;
+        await prisma.block.create({
+          data: { collegeId: id, name: String(b.name), deliveryFee: Number(b.deliveryFee) || 0 },
+        });
+      }
+    }
+
+    invalidateCache('colleges_');
+    return c.json({ success: true, college });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+// GET /api/admin/banners (admin)
+admin.get('/banners', async (c) => {
+  try {
+    const user = c.get('user');
+    if (user?.role !== 'admin') return c.json({ success: false, error: 'Forbidden' }, 403);
+    const prisma = getPrisma(c.env.DB);
+    const banners = await prisma.banner.findMany();
+    return c.json({
+      success: true,
+      banners: banners.map((b) => ({
+        id: b.id,
+        _id: b.id,
+        imageUrl: b.imageUrl,
+        coupon_code: b.couponCode,
+        college_id: b.collegeId,
+        isActive: b.active,
+        active: b.active,
+      })),
+    });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+// POST /api/admin/banners (admin)
+admin.post('/banners', async (c) => {
+  try {
+    const user = c.get('user');
+    if (user?.role !== 'admin') return c.json({ success: false, error: 'Forbidden' }, 403);
+    const data = await c.req.json();
+    const prisma = getPrisma(c.env.DB);
+    const id = data.id || data._id || newId('banner');
+
+    const fields: any = {};
+    const imageUrl = data.imageUrl ?? data.image;
+    if (imageUrl !== undefined) fields.imageUrl = String(imageUrl);
+    if (data.coupon_code !== undefined) fields.couponCode = data.coupon_code || null;
+    if (data.college_id !== undefined) fields.collegeId = data.college_id || 'all';
+    if (data.isActive !== undefined) fields.active = data.isActive !== false;
+    else if (data.active !== undefined) fields.active = data.active !== false;
+
+    const banner = await prisma.banner.upsert({
+      where: { id },
+      create: {
+        id,
+        imageUrl: fields.imageUrl || '',
+        couponCode: fields.couponCode ?? null,
+        collegeId: fields.collegeId || 'all',
+        active: fields.active ?? true,
+      },
+      update: fields,
+    });
+
+    invalidateCache('banners_');
+    return c.json({ success: true, banner });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+// POST /api/admin/stores (admin: any store; store owner: only their own store)
+admin.post('/stores', async (c) => {
+  try {
+    const user = c.get('user');
+    if (!['admin', 'store_owner'].includes(user?.role)) return c.json({ success: false, error: 'Forbidden' }, 403);
+    const data = await c.req.json();
+    const prisma = getPrisma(c.env.DB);
+    const id = data.id || data._id || newId('store');
+
+    if (user.role === 'store_owner' && id !== user.staff_store_id) {
+      return c.json({ success: false, error: 'Forbidden: You can only update your own store' }, 403);
+    }
+
+    const fields: any = {};
+    if (data.name !== undefined) fields.name = String(data.name);
+    if (data.description !== undefined) fields.description = data.description;
+    if (data.image !== undefined) fields.image = data.image;
+    if (data.is_open !== undefined) fields.isOpen = data.is_open !== false;
+    if (data.delivery_time_mins !== undefined) fields.deliveryTimeMins = String(data.delivery_time_mins);
+    if (data.tags !== undefined) fields.tags = JSON.stringify(Array.isArray(data.tags) ? data.tags : []);
+    // Only admins can move a store to another college
+    if (user.role === 'admin' && (data.college_id || data.collegeId)) fields.collegeId = data.college_id || data.collegeId;
+
+    const existing = await prisma.store.findUnique({ where: { id } });
+    if (!existing && user.role !== 'admin') {
+      return c.json({ success: false, error: 'Store not found' }, 404);
+    }
+    if (!existing && !fields.collegeId) {
+      return c.json({ success: false, error: 'college_id is required to create a store' }, 400);
+    }
+
+    const store = existing
+      ? await prisma.store.update({ where: { id }, data: fields })
+      : await prisma.store.create({ data: { id, name: fields.name || 'Store', ...fields } });
+
+    invalidateCache('stores_');
+    invalidateCache(`store_detail_${id}`);
+    return c.json({ success: true, store });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+// POST /api/admin/delete { collection, id }
+// admin: colleges, banners, stores, menu; store owner: only menu items of their own store
+admin.post('/delete', async (c) => {
+  try {
+    const user = c.get('user');
+    if (!['admin', 'store_owner'].includes(user?.role)) return c.json({ success: false, error: 'Forbidden' }, 403);
+    const { collection, id } = await c.req.json();
+    if (!collection || !id) return c.json({ success: false, error: 'collection and id are required' }, 400);
+    const prisma = getPrisma(c.env.DB);
+
+    if (user.role === 'store_owner' && collection !== 'menu') {
+      return c.json({ success: false, error: 'Forbidden: Store Owners can only delete menu items' }, 403);
+    }
+
+    if (collection === 'menu') {
+      const item = await prisma.menuItem.findUnique({ where: { id } });
+      if (!item) return c.json({ success: true });
+      if (user.role === 'store_owner' && item.storeId !== user.staff_store_id) {
+        return c.json({ success: false, error: 'Forbidden: Item does not belong to your store' }, 403);
+      }
+      await prisma.menuItem.delete({ where: { id } });
+      invalidateCache(`store_detail_${item.storeId}`);
+      invalidateCache('stores_');
+    } else if (collection === 'banners') {
+      await prisma.banner.deleteMany({ where: { id } });
+      invalidateCache('banners_');
+    } else if (collection === 'stores') {
+      // Orders keep their history, so a store with orders is closed instead of removed
+      const orderCount = await prisma.order.count({ where: { storeId: id } });
+      if (orderCount > 0) {
+        await prisma.store.updateMany({ where: { id }, data: { isOpen: false } });
+        invalidateCache('stores_');
+        invalidateCache(`store_detail_${id}`);
+        return c.json({ success: false, error: 'This store has orders, so it was closed instead of deleted.' }, 409);
+      }
+      await prisma.store.deleteMany({ where: { id } }); // menu items cascade
+      invalidateCache('stores_');
+      invalidateCache(`store_detail_${id}`);
+    } else if (collection === 'colleges') {
+      const orderCount = await prisma.order.count({ where: { collegeId: id } });
+      if (orderCount > 0) {
+        await prisma.college.updateMany({ where: { id }, data: { isActive: false } });
+        invalidateCache('colleges_');
+        return c.json({ success: false, error: 'This college has orders, so it was deactivated instead of deleted.' }, 409);
+      }
+      await prisma.college.deleteMany({ where: { id } }); // blocks and stores cascade
+      invalidateCache('colleges_');
+      invalidateCache('stores_');
+    } else {
+      return c.json({ success: false, error: `Unknown collection: ${collection}` }, 400);
+    }
+
+    return c.json({ success: true });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+// POST /api/admin/create-store-owner
+// Creating Firebase Auth users needs the Firebase Admin SDK, which does not run on
+// Cloudflare Workers. Answer clearly instead of a bare 404.
+admin.post('/create-store-owner', async (c) => {
+  const user = c.get('user');
+  if (user?.role !== 'admin') return c.json({ success: false, error: 'Forbidden' }, 403);
+  return c.json({
+    success: false,
+    error: 'Creating store owner logins is not available on the edge backend yet. Create the user in the Firebase console, then add a Staff row for them.',
+  }, 501);
 });
 
 // POST /api/admin/send-broadcast-notification

@@ -1,9 +1,124 @@
 import { Hono } from 'hono';
 import { getPrisma } from '../db';
 import { getCached, setCached, isRateLimited } from '../cache';
-import { createRazorpayOrder, fetchRazorpayQrPayments, verifyRazorpaySignature, verifyWebhookSignature } from '../razorpay';
+import { createRazorpayOrder, fetchRazorpayPayment, fetchRazorpayQrPayments, verifyRazorpaySignature, verifyWebhookSignature } from '../razorpay';
 import { sendExpoPushNotification } from '../push';
 import { AuthUser } from '../auth';
+
+// Cryptographically secure 4-digit delivery PIN (1000-9999)
+function generateDeliveryOtp(): string {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return (1000 + (buf[0] % 9000)).toString();
+}
+
+// Keep background work (push notifications) alive after the response is sent
+function runInBackground(c: any, promise: Promise<any>) {
+  const safe = promise.catch((err) => console.warn('[Background task error]:', err?.message || err));
+  try {
+    c.executionCtx.waitUntil(safe);
+  } catch {
+    // executionCtx is unavailable outside the Workers runtime; the promise still runs
+  }
+}
+
+// Statuses that non-admin staff may move an order to, from each status
+const VALID_TRANSITIONS: Record<string, string[]> = {
+  pending: ['cancelled'],
+  confirmed: ['preparing', 'cancelled'],
+  preparing: ['preparing', 'ready', 'cancelled'], // preparing -> preparing lets the kitchen set its prep time
+  ready: ['out_for_delivery', 'picked_up', 'cancelled'],
+  out_for_delivery: ['picked_up', 'delivered', 'cancelled'],
+  picked_up: ['delivered', 'cancelled'],
+  delivered: [],
+  cancelled: [],
+};
+
+// Shared by verify-payment, verify-payment-redirect, check-qr-payment and the webhook.
+// Idempotent: only orders still awaiting payment are moved to paid, so a replayed
+// call or a late webhook can never push an order back to "preparing" or re-notify.
+async function finalizePaidOrders(c: any, prisma: any, refId: string, paymentId: string | null) {
+  const pendingOrders = await prisma.order.findMany({
+    where: { ...orderMatchCondition(refId), paymentStatus: 'pending' },
+  });
+  if (pendingOrders.length === 0) return { newlyPaid: [] as any[] };
+
+  const ids = pendingOrders.map((o: any) => o.id);
+  const result = await prisma.order.updateMany({
+    where: { id: { in: ids }, paymentStatus: 'pending' },
+    data: {
+      paymentStatus: 'paid',
+      orderStatus: 'preparing',
+      razorpayPaymentId: paymentId,
+    },
+  });
+  if (!result.count) return { newlyPaid: [] as any[] };
+
+  // Record coupon usage once per checkout
+  const couponOrder = pendingOrders.find((o: any) => o.couponApplied);
+  if (couponOrder) {
+    try {
+      await prisma.coupon.updateMany({
+        where: { code: couponOrder.couponApplied },
+        data: { usedCount: { increment: 1 } },
+      });
+      if (couponOrder.userId && couponOrder.userId !== 'guest_user') {
+        const dbUser = await prisma.user.findUnique({ where: { id: couponOrder.userId } });
+        if (dbUser) {
+          const usedList: string[] = JSON.parse(dbUser.usedCoupons || '[]');
+          if (!usedList.includes(couponOrder.couponApplied)) {
+            usedList.push(couponOrder.couponApplied);
+            await prisma.user.update({
+              where: { id: couponOrder.userId },
+              data: { usedCoupons: JSON.stringify(usedList) },
+            });
+          }
+        }
+      }
+    } catch (couponErr) {
+      console.warn('[Zappit] Could not record coupon usage:', couponErr);
+    }
+  }
+
+  // Notify store staff (loud kitchen alert) in the background
+  runInBackground(c, (async () => {
+    for (const ord of pendingOrders) {
+      const storeStaff = await prisma.staff.findMany({ where: { storeId: ord.storeId } });
+      const staffIds = storeStaff.map((s: any) => s.id);
+      if (staffIds.length === 0) continue;
+      const usersWithTokens = await prisma.user.findMany({
+        where: { id: { in: staffIds }, expoPushToken: { not: null } },
+      });
+      const tokens = usersWithTokens.map((u: any) => u.expoPushToken!).filter(Boolean);
+      if (tokens.length > 0) {
+        await sendExpoPushNotification(
+          tokens,
+          '🛍️ New Order Received!',
+          `A new order of ₹${ord.totalAmount} was placed. Check orders tab!`,
+          { orderId: ord.id, channelId: 'order_loud_alert' }
+        );
+      }
+    }
+  })());
+
+  return { newlyPaid: pendingOrders };
+}
+
+// Auto-cancel abandoned checkouts. Runs from the Cron Trigger (see index.ts),
+// not on every read. 15 minutes matches the Razorpay QR expiry, so a slow UPI
+// payment is not cancelled while it can still be paid; the webhook revives late payments.
+export async function cancelAbandonedOrders(db: D1Database) {
+  const prisma = getPrisma(db);
+  const cutoff = new Date(Date.now() - 15 * 60 * 1000);
+  await prisma.order.updateMany({
+    where: {
+      paymentStatus: 'pending',
+      orderStatus: { not: 'cancelled' },
+      createdAt: { lt: cutoff },
+    },
+    data: { orderStatus: 'cancelled' },
+  });
+}
 
 type Bindings = {
   DB: D1Database;
@@ -147,13 +262,25 @@ orders.post('/create-order', async (c) => {
       });
     }
 
+    // One checkout = one store. All orders of a checkout share one razorpayOrderId,
+    // which is unique in the schema, so a multi-store cart cannot be stored.
+    // The apps already enforce this; the server now does too.
+    const cartStoreIds = Object.keys(itemsByStore);
+    if (cartStoreIds.length > 1) {
+      return c.json({ success: false, error: 'Your cart can only contain items from one store. Please order from each store separately.' }, 400);
+    }
+    const cartCollegeId = dbItems.find((it) => it.storeId === cartStoreIds[0])?.store?.collegeId || college_id;
+
     // 2. Apply coupon
     let discount = 0;
     let validCoupon: any = null;
     if (coupon_code) {
-      const codeUpper = coupon_code.toUpperCase().trim();
+      const codeUpper = String(coupon_code).toUpperCase().trim();
       const cp = await prisma.coupon.findUnique({ where: { code: codeUpper } });
-      if (cp && cp.active) {
+      const meetsMinOrder = !cp || !cp.minOrder || subtotal >= cp.minOrder;
+      const matchesCollege = !cp || !cp.collegeId || cp.collegeId === 'all' || cp.collegeId === cartCollegeId;
+      const underMaxUses = !cp || cp.maxUses == null || cp.usedCount < cp.maxUses;
+      if (cp && cp.active && meetsMinOrder && matchesCollege && underMaxUses) {
         if (cp.oncePerUser && user?.uid) {
           const dbUser = await prisma.user.findUnique({ where: { id: user.uid } });
           const used: string[] = JSON.parse(dbUser?.usedCoupons || '[]');
@@ -235,7 +362,7 @@ orders.post('/create-order', async (c) => {
 
     // 6. Create Pending Orders in D1
     const orderIds: string[] = [];
-    const deliveryOtp = Math.floor(1000 + Math.random() * 9000).toString();
+    const deliveryOtp = generateDeliveryOtp();
 
     let remainingDiscount = discount;
     const storeCount = Object.keys(itemsByStore).length;
@@ -310,9 +437,15 @@ orders.post('/create-order', async (c) => {
   }
 });
 
+// Sum of order totals in paise, used to check what Razorpay actually charged
+function expectedPaise(orderList: any[]): number {
+  return Math.round(orderList.reduce((sum, o) => sum + (o.totalAmount || 0), 0) * 100);
+}
+
 // GET /api/check-qr-payment/:qrId
 orders.get('/check-qr-payment/:qrId', async (c) => {
   try {
+    const user = c.get('user');
     const qrId = c.req.param('qrId');
     if (!qrId) {
       return c.json({ success: false, error: 'qrId is required' }, 400);
@@ -325,6 +458,11 @@ orders.get('/check-qr-payment/:qrId', async (c) => {
 
     if (matchedOrders.length === 0) {
       return c.json({ success: false, error: 'No orders found for this QR' }, 404);
+    }
+
+    // Only the customer who placed the order (or an admin) can poll it
+    if (user.role !== 'admin' && matchedOrders.some((o) => o.userId !== user.uid)) {
+      return c.json({ success: false, error: 'Forbidden: Not your order' }, 403);
     }
 
     // Check if already paid
@@ -345,44 +483,14 @@ orders.get('/check-qr-payment/:qrId', async (c) => {
       qrId
     );
 
+    // Only a captured payment for the full order amount counts
+    const amountDue = expectedPaise(matchedOrders);
     const successfulPayment = paymentsData?.items?.find(
-      (p: any) => p.status === 'captured' || p.status === 'authorized'
+      (p: any) => p.status === 'captured' && Number(p.amount) === amountDue
     );
 
     if (successfulPayment) {
-      // Mark orders as paid!
-      await prisma.order.updateMany({
-        where: orderMatchCondition(qrId),
-        data: {
-          paymentStatus: 'paid',
-          orderStatus: 'preparing',
-          razorpayPaymentId: successfulPayment.id,
-        },
-      });
-
-      // Notify Store Staff via high-priority push (with loud alert sound)
-      for (const ord of matchedOrders) {
-        try {
-          const storeStaff = await prisma.staff.findMany({
-            where: { storeId: ord.storeId },
-          });
-          const staffTokens = storeStaff.map((s) => s.id);
-          const usersWithTokens = await prisma.user.findMany({
-            where: { id: { in: staffTokens }, expoPushToken: { not: null } },
-          });
-          const validTokens = usersWithTokens.map((u) => u.expoPushToken!).filter(Boolean);
-          if (validTokens.length > 0) {
-            await sendExpoPushNotification(
-              validTokens,
-              '⚡ NEW ORDER #' + ord.id.slice(-4),
-              `Order for ₹${ord.totalAmount} received! Tap to prepare.`,
-              { orderId: ord.id, channelId: 'order_loud_alert' }
-            );
-          }
-        } catch (pushErr) {
-          console.warn('[QR Payment Push Error]:', pushErr);
-        }
-      }
+      await finalizePaidOrders(c, prisma, qrId, successfulPayment.id);
 
       return c.json({
         success: true,
@@ -436,54 +544,27 @@ orders.post('/verify-payment', async (c) => {
       return c.json({ success: false, error: 'No orders found for payment' }, 404);
     }
 
-    // Mark orders as paid
-    await prisma.order.updateMany({
-      where: orderMatchCondition(razorpay_order_id),
-      data: {
-        paymentStatus: 'paid',
-        orderStatus: 'preparing',
-        razorpayPaymentId: razorpay_payment_id,
-      },
-    });
-
-    // Record single-use coupon to prevent duplicate coupon reuse
-    for (const ord of matchedOrders) {
-      if (ord.couponApplied && ord.userId) {
-        try {
-          const dbUser = await prisma.user.findUnique({ where: { id: ord.userId } });
-          if (dbUser) {
-            const usedList: string[] = JSON.parse(dbUser.usedCoupons || '[]');
-            if (!usedList.includes(ord.couponApplied)) {
-              usedList.push(ord.couponApplied);
-              await prisma.user.update({
-                where: { id: ord.userId },
-                data: { usedCoupons: JSON.stringify(usedList) },
-              });
-            }
-          }
-        } catch (couponErr) {
-          console.warn('[Zappit] Could not update usedCoupons:', couponErr);
-        }
-      }
+    // Confirm with Razorpay that this payment was captured, for this order, for the full amount
+    const payment: any = await fetchRazorpayPayment(
+      c.env.RAZORPAY_KEY_ID,
+      c.env.RAZORPAY_KEY_SECRET,
+      razorpay_payment_id
+    );
+    if (payment.order_id !== razorpay_order_id || Number(payment.amount) !== expectedPaise(matchedOrders)) {
+      console.error('[verify-payment] Amount or order mismatch', razorpay_order_id, razorpay_payment_id);
+      return c.json({ success: false, verified: false, error: 'Payment amount mismatch' }, 400);
+    }
+    if (payment.status !== 'captured') {
+      // Authorized but not yet captured: the webhook will confirm it; the app may retry
+      return c.json({
+        success: false,
+        verified: false,
+        retryable: true,
+        error: 'Payment is still processing. Your money is safe. Please wait a few seconds.',
+      }); // 200 so the app's existing "retryable" retry prompt handles it
     }
 
-    // Notify store owners via Expo push
-    for (const ord of matchedOrders) {
-      const staffList = await prisma.staff.findMany({
-        where: { storeId: ord.storeId },
-      });
-      for (const st of staffList) {
-        const u = await prisma.user.findUnique({ where: { id: st.id } });
-        if (u?.expoPushToken) {
-          sendExpoPushNotification(
-            u.expoPushToken,
-            '🛍️ New Order Received!',
-            `A new order of ₹${ord.totalAmount} was placed. Check orders tab!`,
-            { orderId: ord.id }
-          );
-        }
-      }
-    }
+    await finalizePaidOrders(c, prisma, razorpay_order_id, razorpay_payment_id);
 
     return c.json({
       success: true,
@@ -522,20 +603,28 @@ orders.post('/verify-payment-redirect', async (c) => {
     }
 
     const prisma = getPrisma(c.env.DB);
-    await prisma.order.updateMany({
-      where: { razorpayOrderId },
-      data: {
-        paymentStatus: 'paid',
-        orderStatus: 'preparing',
-        razorpayPaymentId,
-      },
-    });
-
-    const verifiedOrders = await prisma.order.findMany({
+    const matchedOrders = await prisma.order.findMany({
       where: { razorpayOrderId },
     });
+    if (matchedOrders.length === 0) {
+      return c.redirect(`${frontendUrl}/payment-callback?error=Order+not+found`);
+    }
 
-    const orderIds = verifiedOrders.map((o) => o.id).join(',');
+    const payment: any = await fetchRazorpayPayment(
+      c.env.RAZORPAY_KEY_ID,
+      c.env.RAZORPAY_KEY_SECRET,
+      razorpayPaymentId
+    );
+    if (payment.order_id !== razorpayOrderId || Number(payment.amount) !== expectedPaise(matchedOrders)) {
+      return c.redirect(`${frontendUrl}/payment-callback?error=Payment+amount+mismatch`);
+    }
+    if (payment.status !== 'captured') {
+      return c.redirect(`${frontendUrl}/payment-callback?error=Payment+still+processing`);
+    }
+
+    await finalizePaidOrders(c, prisma, razorpayOrderId, razorpayPaymentId);
+
+    const orderIds = matchedOrders.map((o) => o.id).join(',');
     return c.redirect(`${frontendUrl}/payment-callback?verified=true&transactionId=${razorpayPaymentId}&orderIds=${orderIds}`);
   } catch (err: any) {
     console.error('Razorpay Redirect Verification Error:', err);
@@ -593,31 +682,19 @@ orders.get('/orders', async (c) => {
   try {
     const user = c.get('user');
     const prisma = getPrisma(c.env.DB);
-    const isAdminQuery = c.req.query('admin') === 'true';
-
-    // Auto-cancel abandoned checkout attempts older than 5 minutes
-    try {
-      const fiveMinsAgo = new Date(Date.now() - 5 * 60 * 1000);
-      await prisma.order.updateMany({
-        where: {
-          paymentStatus: 'pending',
-          orderStatus: { not: 'cancelled' },
-          createdAt: { lt: fiveMinsAgo },
-        },
-        data: { orderStatus: 'cancelled' },
-      });
-    } catch (cleanErr) {
-      console.warn('Auto-cancel unpaid orders failed (non-critical):', cleanErr);
-    }
+    // Abandoned checkouts are auto-cancelled by the Cron Trigger (cancelAbandonedOrders),
+    // not on every read.
 
     let where: any = {};
 
-    if (user.role === 'admin' || isAdminQuery) {
+    // Only a real admin role sees all orders; the ?admin=true flag alone grants nothing
+    if (user.role === 'admin') {
       // Admins see all orders (optional college filter)
       const colId = c.req.query('college_id');
       if (colId) where.collegeId = colId;
     } else if (user.role === 'store_owner') {
-      const storeId = c.req.query('store_id') || user.staff_store_id;
+      // Always the store from the verified token; a ?store_id= param cannot widen access
+      const storeId = user.staff_store_id;
       if (!storeId || storeId === 'UNASSIGNED_STORE') {
         return c.json({ success: true, orders: [] });
       }
@@ -626,7 +703,8 @@ orders.get('/orders', async (c) => {
       where.paymentStatus = { in: ['paid', 'completed'] };
       where.orderStatus = { not: 'cancelled' };
     } else if (user.role === 'delivery') {
-      const collegeId = c.req.query('college_id') || user.staff_college_id;
+      // Always the college from the verified token; a ?college_id= param cannot widen access
+      const collegeId = user.staff_college_id;
       if (!collegeId || collegeId === 'UNASSIGNED_COLLEGE') {
         return c.json({ success: true, orders: [] });
       }
@@ -698,7 +776,9 @@ orders.get('/orders', async (c) => {
         picked_up_at: meta.picked_up_at,
         delivered_at: meta.delivered_at,
         store_active_orders: storeActiveCounts[o.storeId] || 0,
-        delivery_otp: o.deliveryOtp,
+        // The PIN is shown only to the customer who placed the order (and admins);
+        // the rider must get it from the customer at the door
+        delivery_otp: (user.role === 'admin' || user.uid === o.userId) ? o.deliveryOtp : undefined,
         requires_otp: !!o.deliveryOtp,
         razorpay_order_id: o.razorpayOrderId,
         rating: (o as any).rating || null,
@@ -779,28 +859,50 @@ orders.post('/orders/:id/verify-otp', async (c) => {
     const isStaff = ['admin', 'delivery', 'store_owner'].includes(user?.role);
     if (!isStaff) return c.json({ success: false, error: 'Forbidden: Staff only' }, 403);
 
+    // Brute-force guard: a 4-digit PIN has only 10,000 values
+    if (isRateLimited(`otp_order_${id}`, 5, 15 * 60000) || isRateLimited(`otp_user_${user.uid}`, 20, 15 * 60000)) {
+      return c.json({ success: false, error: 'Too many PIN attempts. Please try again later.' }, 429);
+    }
+
     const prisma = getPrisma(c.env.DB);
     const existing = await prisma.order.findUnique({ where: { id } });
     if (!existing) return c.json({ success: false, error: 'Order not found' }, 404);
 
-    if (existing.deliveryOtp && String(existing.deliveryOtp).trim() !== String(otp).trim()) {
+    // Staff can only deliver orders of their own college (riders) or store (store owners)
+    if (user.role === 'delivery' && existing.collegeId !== user.staff_college_id) {
+      return c.json({ success: false, error: 'Forbidden: Order not assigned to your college' }, 403);
+    }
+    if (user.role === 'store_owner' && existing.storeId !== user.staff_store_id) {
+      return c.json({ success: false, error: 'Forbidden: Order not from your store' }, 403);
+    }
+
+    if (!['out_for_delivery', 'picked_up'].includes(existing.orderStatus)) {
+      return c.json({ success: false, error: 'Order is not ready for delivery verification' }, 400);
+    }
+
+    if (!existing.deliveryOtp || String(existing.deliveryOtp).trim() !== String(otp ?? '').trim()) {
       return c.json({ success: false, error: 'Invalid PIN. Please ask customer for correct 4-digit PIN.' }, 400);
     }
 
-    const updated = await prisma.order.update({
-      where: { id },
+    // Conditional update: only one concurrent request can complete the delivery
+    const result = await prisma.order.updateMany({
+      where: { id, orderStatus: existing.orderStatus },
       data: { orderStatus: 'delivered' },
     });
+    if (!result.count) {
+      return c.json({ success: false, error: 'Order status changed. Please refresh.' }, 409);
+    }
+    const updated = await prisma.order.findUnique({ where: { id } });
 
     // Notify customer
     const customer = await prisma.user.findUnique({ where: { id: existing.userId } });
     if (customer?.expoPushToken) {
-      sendExpoPushNotification(
+      runInBackground(c, sendExpoPushNotification(
         customer.expoPushToken,
         '🎉 Order Delivered!',
         'Your order has been delivered successfully. Enjoy your meal!',
         { orderId: id }
-      );
+      ));
     }
 
     return c.json({ success: true, order: updated });
@@ -826,8 +928,29 @@ orders.patch('/orders/:id/status', async (c) => {
     if (!existing) return c.json({ success: false, error: 'Order not found' }, 404);
 
     // BOLA/IDOR protection: Store owners can only update orders for their own store
-    if (user.role === 'store_owner' && user.staff_store_id && existing.storeId !== user.staff_store_id) {
+    if (user.role === 'store_owner' && existing.storeId !== user.staff_store_id) {
       return c.json({ success: false, error: 'Forbidden: You can only update orders for your own store' }, 403);
+    }
+    // Riders can only update orders for their own college
+    if (user.role === 'delivery' && existing.collegeId !== user.staff_college_id) {
+      return c.json({ success: false, error: 'Forbidden: Order not to your college' }, 403);
+    }
+
+    // Enforce the order state machine (admins may override)
+    if (user.role !== 'admin') {
+      const allowedNext = VALID_TRANSITIONS[existing.orderStatus] || [];
+      if (!allowedNext.includes(order_status)) {
+        return c.json({
+          success: false,
+          error: `Invalid status transition from ${existing.orderStatus} to ${order_status}`,
+        }, 400);
+      }
+      // Unpaid orders can only be cancelled
+      if (existing.paymentStatus !== 'paid' && existing.paymentStatus !== 'completed' && order_status !== 'cancelled') {
+        return c.json({ success: false, error: 'Order is not paid yet' }, 400);
+      }
+    } else if (!Object.prototype.hasOwnProperty.call(VALID_TRANSITIONS, order_status)) {
+      return c.json({ success: false, error: `Unknown status: ${order_status}` }, 400);
     }
 
     const meta = parseNoteMetadata(existing.additionalNote);
@@ -849,13 +972,18 @@ orders.patch('/orders/:id/status', async (c) => {
 
     const updatedNote = JSON.stringify(meta);
 
-    const updated = await prisma.order.update({
-      where: { id },
+    // Conditional update: if two staff tap at once, only the first transition wins
+    const result = await prisma.order.updateMany({
+      where: { id, orderStatus: existing.orderStatus },
       data: {
         orderStatus: order_status,
         additionalNote: updatedNote,
       },
     });
+    if (!result.count) {
+      return c.json({ success: false, error: 'Order status changed. Please refresh.' }, 409);
+    }
+    const updated = (await prisma.order.findUnique({ where: { id } }))!;
 
     // Notify customer
     const customer = await prisma.user.findUnique({ where: { id: existing.userId } });
@@ -868,7 +996,7 @@ orders.patch('/orders/:id/status', async (c) => {
         notifTitle = '👨‍🍳 Kitchen Started Cooking!';
         notifBody = `Chef set ${prep_time_mins} mins prep time. Your food is being freshly made!`;
       }
-      sendExpoPushNotification(customer.expoPushToken, notifTitle, notifBody, { orderId: id });
+      runInBackground(c, sendExpoPushNotification(customer.expoPushToken, notifTitle, notifBody, { orderId: id }));
     }
 
     return c.json({
@@ -893,7 +1021,9 @@ orders.patch('/orders/:id/status', async (c) => {
 orders.get('/track/:orderIds', async (c) => {
   try {
     const clientIp = c.req.header('cf-connecting-ip') || 'anon';
-    if (isRateLimited(`track_${clientIp}`, 60, 60000)) {
+    // Keyed by IP + the orders tracked, so students sharing one campus Wi-Fi IP
+    // do not use up each other's limit
+    if (isRateLimited(`track_${clientIp}_${c.req.param('orderIds')}`, 60, 60000)) {
       return c.json({ success: false, error: 'Too many requests. Please slow down.' }, 429);
     }
 
@@ -975,14 +1105,18 @@ orders.get('/track/:orderIds', async (c) => {
 // POST /api/cancel-unpaid or /api/orders/cancel-unpaid
 const cancelUnpaidHandler = async (c: any) => {
   try {
+    const user = c.get('user');
     const body = await c.req.json().catch(() => ({}));
     const { razorpay_order_id, order_ids } = body;
     const prisma = getPrisma(c.env.DB);
+    // Customers can only cancel their own unpaid orders
+    const ownerFilter = user.role === 'admin' ? {} : { userId: user.uid };
 
     if (razorpay_order_id) {
       await prisma.order.updateMany({
         where: {
           ...orderMatchCondition(razorpay_order_id),
+          ...ownerFilter,
           paymentStatus: 'pending',
         },
         data: { orderStatus: 'cancelled' },
@@ -992,7 +1126,8 @@ const cancelUnpaidHandler = async (c: any) => {
     if (Array.isArray(order_ids) && order_ids.length > 0) {
       await prisma.order.updateMany({
         where: {
-          id: { in: order_ids },
+          id: { in: order_ids.slice(0, 20).map(String) },
+          ...ownerFilter,
           paymentStatus: 'pending',
         },
         data: { orderStatus: 'cancelled' },
@@ -1015,10 +1150,10 @@ orders.post('/razorpay-webhook', async (c) => {
     const signature = c.req.header('x-razorpay-signature') || '';
     const secret = c.env.RAZORPAY_WEBHOOK_SECRET || c.env.RAZORPAY_KEY_SECRET;
 
-    if (secret) {
-      const isValid = await verifyWebhookSignature(rawBody, signature, secret);
-      if (!isValid) return c.text('Invalid signature', 400);
-    }
+    // Never process an unsigned webhook
+    if (!secret) return c.text('Webhook secret not configured', 500);
+    const isValid = await verifyWebhookSignature(rawBody, signature, secret);
+    if (!isValid) return c.text('Invalid signature', 400);
 
     const event = JSON.parse(rawBody);
     const prisma = getPrisma(c.env.DB);
@@ -1030,14 +1165,17 @@ orders.post('/razorpay-webhook', async (c) => {
       const razorpayPaymentId = payment?.id;
 
       if (razorpayOrderId) {
-        await prisma.order.updateMany({
+        const matchedOrders = await prisma.order.findMany({
           where: orderMatchCondition(razorpayOrderId),
-          data: {
-            paymentStatus: 'paid',
-            orderStatus: 'preparing',
-            razorpayPaymentId: razorpayPaymentId || null,
-          },
         });
+        // Only mark paid when Razorpay captured the full order amount
+        const paidAmount = Number(payment?.amount ?? qrCode?.payments_amount_received ?? 0);
+        if (matchedOrders.length > 0 && paidAmount !== expectedPaise(matchedOrders)) {
+          console.error('[Webhook] Amount mismatch for', razorpayOrderId, paidAmount);
+          return c.json({ status: 'ignored', reason: 'amount_mismatch' });
+        }
+        // Idempotent: late or repeated webhooks never move an order backwards
+        await finalizePaidOrders(c, prisma, razorpayOrderId, razorpayPaymentId || null);
       }
     } else if (event.event === 'payment.failed') {
       const payment = event.payload.payment?.entity;

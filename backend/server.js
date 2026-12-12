@@ -142,13 +142,9 @@ const app = express();
 
 // API GATEWAY: Rate Limiting
 if (process.env.NODE_ENV === 'production') {
-  const keyGenerator = (req) => {
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      return authHeader.split(' ')[1];
-    }
-    return req.ip;
-  };
+  // Key by client IP: this limiter runs before auth, so a Bearer token here is
+  // unverified and a random string would get a fresh bucket on every request
+  const keyGenerator = (req) => req.ip;
 
   // Global limiter: 100 requests per 15 minutes
   const apiLimiter = rateLimit({
