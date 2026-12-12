@@ -128,6 +128,27 @@ export async function createRazorpayQrCode(
   return await res.json();
 }
 
+export async function fetchRazorpayPayment(
+  keyId: string,
+  keySecret: string,
+  paymentId: string
+) {
+  const credentials = btoa(`${keyId}:${keySecret}`);
+  const res = await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Basic ${credentials}`,
+    },
+  });
+
+  if (!res.ok) {
+    const errorData: any = await res.json().catch(() => ({}));
+    throw new Error(errorData.error?.description || `Failed to fetch payment with status ${res.status}`);
+  }
+
+  return await res.json();
+}
+
 export async function fetchRazorpayQrPayments(
   keyId: string,
   keySecret: string,

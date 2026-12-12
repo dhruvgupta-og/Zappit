@@ -508,8 +508,9 @@ router.post('/verify-payment', async (req, res) => {
     }
 
     // 3. Mark orders as paid securely server-side
+    // Idempotent: only orders still awaiting payment move to paid/confirmed
     const updatedOrders = await Order.updateMany(
-      { razorpay_order_id: razorpay_order_id },
+      { razorpay_order_id: razorpay_order_id, payment_status: 'pending' },
       { 
         payment_status: 'paid', 
         order_status: 'confirmed',
@@ -582,9 +583,17 @@ router.post('/verify-payment-redirect', async (req, res) => {
       return res.redirect(`${frontendUrl}/payment-callback?error=Payment+not+captured`);
     }
 
+    // 2a. Confirm the captured amount matches the orders (same check as /verify-payment)
+    const redirectOrders = await Order.find({ razorpay_order_id: razorpay_order_id });
+    const redirectExpectedPaise = Math.round(redirectOrders.reduce((sum, o) => sum + o.total_amount, 0) * 100);
+    if (redirectOrders.length === 0 || payment.amount !== redirectExpectedPaise) {
+      return res.redirect(`${frontendUrl}/payment-callback?error=Payment+amount+mismatch`);
+    }
+
     // 3. Mark orders as paid securely server-side
+    // Idempotent: only orders still awaiting payment move to paid/confirmed
     await Order.updateMany(
-      { razorpay_order_id: razorpay_order_id },
+      { razorpay_order_id: razorpay_order_id, payment_status: 'pending' },
       { 
         payment_status: 'paid', 
         order_status: 'confirmed',

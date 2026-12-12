@@ -19,3 +19,7 @@ database_id = "800f1aec-e255-41ed-81d1-7af599d1c96a"
 ENVIRONMENT = "production"
 RAZORPAY_KEY_ID = "rzp_live_T0z5BO2JZ9ZjY0"
 
+
+# Auto-cancel checkouts that were never paid (see cancelAbandonedOrders)
+[triggers]
+crons = ["*/5 * * * *"]

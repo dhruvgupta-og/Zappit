@@ -4,7 +4,7 @@ import { authMiddleware, AuthUser } from './auth';
 import { getPrisma } from './db';
 import { getCached, setCached } from './cache';
 import stores from './routes/stores';
-import orders from './routes/orders';
+import orders, { cancelAbandonedOrders } from './routes/orders';
 import admin from './routes/admin';
 import users from './routes/users';
 
@@ -18,10 +18,22 @@ export type Bindings = {
 const app = new Hono<{ Bindings: Bindings; Variables: { user: AuthUser } }>();
 
 // ── CORS Middleware ──
+// Only Zappit's own web origins get CORS access. The mobile apps send no Origin
+// header, so they are unaffected.
+const ALLOWED_ORIGINS = [
+  'https://zappit.shop',
+  'https://www.zappit.shop',
+  'https://zappit-dun.vercel.app',
+  'http://localhost:5173',
+  'http://localhost:5174',
+  'http://localhost:8081',
+];
+
 app.use('*', cors({
   origin: (origin) => {
-    // Echo incoming origin back to safely support Access-Control-Allow-Credentials: true
-    return origin || '*';
+    if (!origin) return null;
+    const isRazorpay = /^https:\/\/([a-z0-9-]+\.)*razorpay\.com$/.test(origin);
+    return ALLOWED_ORIGINS.includes(origin) || isRazorpay ? origin : null;
   },
   allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowHeaders: [
@@ -185,11 +197,9 @@ app.use('/api/create-order', authMiddleware);
 app.use('/api/verify-payment', authMiddleware);
 app.use('/api/verify-coupon', authMiddleware);
 app.use('/api/orders', authMiddleware);
-app.use('/api/orders/*', async (c, next) => {
-  if (c.req.path === '/api/orders/cancel-unpaid') return next();
-  return authMiddleware(c, next);
-});
-app.use('/api/cancel-unpaid', async (c, next) => next());
+app.use('/api/orders/*', authMiddleware);
+app.use('/api/cancel-unpaid', authMiddleware);
+app.use('/api/check-qr-payment/*', authMiddleware);
 app.use('/api/send-status-notification', authMiddleware);
 app.use('/api/get-coupons', authMiddleware);
 app.use('/api/save-coupon', authMiddleware);
@@ -298,5 +308,11 @@ app.onError((err, c) => {
   return c.json({ success: false, error: err.message || 'Internal Server Error' }, 500);
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  // Cron Trigger (wrangler.toml): cancels checkouts that were never paid
+  async scheduled(_event: ScheduledEvent, env: Bindings, ctx: ExecutionContext) {
+    ctx.waitUntil(cancelAbandonedOrders(env.DB));
+  },
+};
 
