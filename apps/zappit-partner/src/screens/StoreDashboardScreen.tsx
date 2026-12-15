@@ -14,21 +14,9 @@ import { typography, spacing, radius } from '../theme/typography';
 import { Order, MenuItem } from '../types';
 import { playOrderAlert, startKitchenAlarm, stopKitchenAlarm } from '../utils/notifications';
 import { showToast } from '../store/toastStore';
+import { StatusPill } from '../components/ui/kit';
 
 // ── Constants ──
-const ORDER_SUB_TABS = [
-  { key: 'new', label: 'New', icon: 'flash-outline' as const },
-  { key: 'preparing', label: 'In Prep', icon: 'flame-outline' as const },
-  { key: 'ready', label: 'Ready', icon: 'bicycle-outline' as const },
-  { key: 'done', label: 'Done', icon: 'checkmark-done-outline' as const },
-];
-
-const MAIN_TABS = [
-  { key: 'orders', label: 'Orders', icon: 'bag-handle-outline' as const },
-  { key: 'menu', label: 'Menu', icon: 'restaurant-outline' as const },
-  { key: 'analytics', label: 'Earnings & Stats', icon: 'stats-chart-outline' as const },
-];
-
 const CATEGORIES = ['Snacks', 'Beverages', 'Main Course', 'Desserts', 'Combos', 'Other'];
 
 const STATUS_COLORS: Record<string, { bg: string; text: string; label: string }> = {
@@ -69,6 +57,7 @@ const StoreDashboardScreen = () => {
   // Kitchen Prep Time Modal
   const [prepModalOrder, setPrepModalOrder] = useState<any | null>(null);
   const [menuCategoryFilter, setMenuCategoryFilter] = useState('All');
+  const [menuSearch, setMenuSearch] = useState('');
   const [timeFilter, setTimeFilter] = useState<'today' | 'week' | 'month' | 'all'>('today');
 
   const prevOrderCount = useRef(-1);
@@ -419,132 +408,96 @@ const StoreDashboardScreen = () => {
 
   // ── Render: Order Card ──
   const renderOrderCard = ({ item: order }: { item: any }) => {
-    const statusInfo = STATUS_COLORS[order.order_status] || { bg: '#333', text: '#fff', label: order.order_status };
     const items = getItems(order.items);
     const orderId = order.id || order._id;
     const timeAgo = getTimeAgo(order.created_at);
+    const isNew = order.order_status === 'confirmed';
+    const block = String(order.delivery_address || order.address || '').split(',')[0].trim();
 
     return (
-      <View style={styles.orderCard}>
+      <View style={[styles.orderCard, isNew && { borderColor: colors.borderStrong }]}>
         <View style={styles.orderHeader}>
           <View style={{ flex: 1 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text style={styles.orderIdText}>#{String(orderId).slice(-6).toUpperCase()}</Text>
-              <View style={styles.paidBadge}>
-                <Text style={styles.paidBadgeText}>PAID</Text>
-              </View>
-            </View>
-            <Text style={styles.orderTime}>
-              ⏱️ {timeAgo} • {getDateObj(order.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            <Text style={styles.orderIdText}>#{String(orderId).slice(-6).toUpperCase()}</Text>
+            <Text style={styles.orderMeta} numberOfLines={1}>
+              {[order.user_name || 'Student', block, timeAgo].filter(Boolean).join(' · ')}
             </Text>
           </View>
-          <View style={[styles.statusBadge, { backgroundColor: statusInfo.bg }]}>
-            <Text style={[styles.statusBadgeText, { color: statusInfo.text }]}>{statusInfo.label}</Text>
-          </View>
+          {isNew ? (
+            <View style={styles.paidPill}><Text style={styles.paidPillText}>Paid</Text></View>
+          ) : (
+            <StatusPill status={order.order_status} />
+          )}
         </View>
 
-        {/* Customer Info & Direct Call */}
-        {(order.user_name || order.user_phone) && (
-          <View style={styles.customerRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.customerName}>{order.user_name || 'Campus Student'}</Text>
-              {order.address || order.delivery_address ? (
-                <Text style={styles.customerAddress} numberOfLines={1}>
-                  {order.delivery_address || order.address}
-                </Text>
-              ) : null}
-            </View>
-            {order.user_phone ? (
-              <TouchableOpacity
-                style={styles.callBtn}
-                onPress={() => Linking.openURL(`tel:${order.user_phone}`)}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                  <Ionicons name="call" size={12} color={colors.success} />
-                  <Text style={styles.callBtnText}>Call</Text>
-                </View>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        )}
-
-        {/* Special Cooking Note */}
-        {order.additional_note ? (
-          <View style={styles.noteBox}>
-            <Text style={styles.noteTitle}>COOKING NOTE</Text>
-            <Text style={styles.noteContent}>"{order.additional_note}"</Text>
-          </View>
-        ) : null}
-
-        {/* Items List */}
-        <View style={styles.orderItems}>
+        <View style={{ gap: 6 }}>
           {items.map((item: any, i: number) => (
             <View key={i} style={styles.itemRow}>
-              <Text style={styles.itemQty}>{item.qty || item.quantity || 1}×</Text>
-              <Text style={styles.itemName} numberOfLines={1}>{item.name || 'Dish'}</Text>
+              <Text style={styles.itemName} numberOfLines={1}>
+                <Text style={styles.itemQty}>{item.qty || item.quantity || 1}× </Text>{item.name || 'Dish'}
+              </Text>
               <Text style={styles.itemPrice}>₹{(Number(item.price) || 0) * (Number(item.qty || item.quantity || 1))}</Text>
             </View>
           ))}
         </View>
 
-        {/* Footer Actions */}
-        <View style={styles.orderFooter}>
-          <View>
-            <Text style={styles.footerLabel}>ORDER TOTAL</Text>
-            <Text style={styles.orderTotal}>₹{getOrderSubtotal(order)}</Text>
+        {order.additional_note ? (
+          <View style={styles.noteBox}>
+            <Text style={styles.noteText}><Text style={{ fontWeight: '800' }}>Note: </Text>{order.additional_note}</Text>
           </View>
+        ) : null}
 
+        {order.order_status === 'preparing' && order.expected_ready_at ? (
+          <View style={styles.prepLine}>
+            <Ionicons name="time-outline" size={14} color={colors.adminAccentText} />
+            <Text style={styles.prepLineText}>
+              {order.prep_time_mins}m prep · ready by {new Date(order.expected_ready_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            </Text>
+          </View>
+        ) : null}
+
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {order.user_phone ? (
+            <TouchableOpacity style={styles.ghostBtn} onPress={() => Linking.openURL(`tel:${order.user_phone}`)} accessibilityLabel="Call student">
+              <Ionicons name="call-outline" size={18} color={colors.textMain} />
+            </TouchableOpacity>
+          ) : null}
           {order.order_status === 'confirmed' && (
             <TouchableOpacity
-              style={[styles.actionBtn, { backgroundColor: colors.storeAccent, flexDirection: 'row', alignItems: 'center' }]}
+              style={styles.primaryAction}
               onPress={() => {
                 try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
                 setPrepModalOrder(order);
               }}
             >
-              <Ionicons name="restaurant-outline" size={15} color="#FFF" style={{ marginRight: 6 }} />
-              <Text style={styles.actionBtnText}>Accept & Set Prep</Text>
+              <Text style={styles.primaryActionText}>Accept · set prep time</Text>
             </TouchableOpacity>
           )}
-
           {order.order_status === 'preparing' && (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              {order.prep_time_mins ? (
-                <View style={styles.prepBadge}>
-                  <Ionicons name="time-outline" size={12} color="#FFF" style={{ marginRight: 3 }} />
-                  <Text style={styles.prepBadgeText}>{order.prep_time_mins}m Prep</Text>
-                </View>
-              ) : null}
-              <TouchableOpacity
-                style={[styles.actionBtn, { backgroundColor: '#3B82F6', flexDirection: 'row', alignItems: 'center' }]}
-                onPress={() => {
-                  try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
-                  updateOrderStatus(orderId, 'ready');
-                }}
-              >
-                <Ionicons name="checkmark-done-outline" size={15} color="#FFF" style={{ marginRight: 5 }} />
-                <Text style={styles.actionBtnText}>Mark Ready</Text>
-              </TouchableOpacity>
-            </View>
+            <TouchableOpacity
+              style={styles.primaryAction}
+              onPress={() => {
+                try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
+                updateOrderStatus(orderId, 'ready');
+              }}
+            >
+              <Text style={styles.primaryActionText}>Mark ready</Text>
+            </TouchableOpacity>
           )}
-
           {order.order_status === 'ready' && (
             <TouchableOpacity
-              style={[styles.actionBtn, { backgroundColor: '#8B5CF6', flexDirection: 'row', alignItems: 'center' }]}
+              style={[styles.primaryAction, { backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.borderStrong }]}
               onPress={() => {
                 try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
                 updateOrderStatus(orderId, 'out_for_delivery');
               }}
             >
-              <Ionicons name="bicycle-outline" size={15} color="#FFF" style={{ marginRight: 5 }} />
-              <Text style={styles.actionBtnText}>Hand to Rider</Text>
+              <Text style={[styles.primaryActionText, { color: colors.textMain }]}>Handed to rider</Text>
             </TouchableOpacity>
           )}
-
-          {order.order_status === 'delivered' && (
-            <View style={styles.deliveredBadge}>
-              <Ionicons name="checkmark-circle-outline" size={14} color="#10B981" style={{ marginRight: 4 }} />
-              <Text style={styles.deliveredBadgeText}>Delivered</Text>
+          {['out_for_delivery', 'picked_up', 'delivered', 'completed'].includes(order.order_status) && (
+            <View style={{ flex: 1, justifyContent: 'center', alignItems: 'flex-end' }}>
+              <Text style={styles.orderTotal}>₹{getOrderSubtotal(order)}</Text>
             </View>
           )}
         </View>
@@ -555,53 +508,38 @@ const StoreDashboardScreen = () => {
   // ── Render: Menu Item ──
   const renderMenuItem = ({ item }: { item: any }) => {
     const isAvail = item.is_available !== false;
+    const mark = item.isVeg !== false ? colors.vegGreen : colors.nonVegRed;
     return (
-      <View style={[styles.menuCard, !isAvail && styles.menuCardUnavailable]}>
-        <View style={{ flex: 1, paddingRight: 8 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-            <View style={[styles.vegBadge, { borderColor: item.isVeg ? colors.vegGreen : colors.nonVegRed }]}>
-              <View style={[styles.vegDot, { backgroundColor: item.isVeg ? colors.vegGreen : colors.nonVegRed }]} />
-            </View>
-            <Text style={[styles.menuItemName, !isAvail && { color: colors.textMuted }]}>{item.name}</Text>
-            {!isAvail && (
-              <View style={styles.soldOutBadge}>
-                <Text style={styles.soldOutText}>SOLD OUT</Text>
-              </View>
-            )}
-          </View>
-          <Text style={styles.menuItemPrice}>₹{item.price}</Text>
-          {item.desc ? <Text style={styles.menuItemDesc} numberOfLines={2}>{item.desc}</Text> : null}
-          <Text style={styles.menuItemCategory}>{item.category || 'Snacks'}</Text>
+      <View style={styles.menuRow}>
+        <View style={[styles.vegBadge, { borderColor: mark }]}>
+          <View style={[styles.vegDot, { backgroundColor: mark }]} />
         </View>
-
-        <View style={styles.menuActions}>
-          <View style={{ alignItems: 'center', marginBottom: 8 }}>
-            <Text style={{ fontSize: 10, color: isAvail ? colors.storeAccent : colors.textMuted, fontWeight: '700', marginBottom: 2 }}>
-              {isAvail ? 'IN STOCK' : 'OUT'}
-            </Text>
-            <Switch
-              value={isAvail}
-              onValueChange={() => toggleAvailability(item)}
-              trackColor={{ false: '#374151', true: 'rgba(16,185,129,0.3)' }}
-              thumbColor={isAvail ? colors.storeAccent : '#9CA3AF'}
-            />
-          </View>
-          <View style={{ flexDirection: 'row', gap: 12 }}>
-            <TouchableOpacity onPress={() => {
-              setMenuForm({
-                name: item.name, price: String(item.price), desc: item.desc || '',
-                category: item.category || 'Snacks', isVeg: item.isVeg !== false,
-              });
-              setEditingMenuId(item.id || item._id);
-              setShowMenuForm(true);
-            }}>
-              <Text style={{ color: colors.primary, fontSize: 13, fontWeight: '700' }}>Edit</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => deleteMenuItem(item.id || item._id)}>
-              <Text style={{ color: colors.error, fontSize: 13, fontWeight: '700' }}>Delete</Text>
-            </TouchableOpacity>
-          </View>
+        <View style={{ flex: 1, opacity: isAvail ? 1 : 0.5 }}>
+          <Text style={styles.menuItemName} numberOfLines={1}>{item.name}</Text>
+          <Text style={styles.menuItemMeta}>₹{item.price} · {item.category || 'Snacks'}{isAvail ? '' : ' · Sold out'}</Text>
         </View>
+        <TouchableOpacity
+          style={styles.editBtn}
+          accessibilityLabel="Edit dish"
+          onPress={() => {
+            setMenuForm({
+              name: item.name, price: String(item.price), desc: item.desc || '',
+              category: item.category || 'Snacks', isVeg: item.isVeg !== false,
+            });
+            setEditingMenuId(item.id || item._id);
+            setShowMenuForm(true);
+          }}
+          onLongPress={() => deleteMenuItem(item.id || item._id)}
+        >
+          <Ionicons name="create-outline" size={18} color={colors.textMuted} />
+        </TouchableOpacity>
+        <Switch
+          value={isAvail}
+          onValueChange={() => toggleAvailability(item)}
+          trackColor={{ false: colors.borderStrong, true: colors.storeAccent }}
+          thumbColor="#FFFFFF"
+          accessibilityLabel={`${item.name} available`}
+        />
       </View>
     );
   };
@@ -616,392 +554,294 @@ const StoreDashboardScreen = () => {
     );
   }
 
+  const filteredMenu = menuItems.filter(item => {
+    if (menuCategoryFilter !== 'All' && item.category !== menuCategoryFilter) return false;
+    const q = menuSearch.trim().toLowerCase();
+    return !q || String(item.name || '').toLowerCase().includes(q);
+  });
+
+  const SEG = [
+    { key: 'new', label: 'New', n: newOrders.length },
+    { key: 'preparing', label: 'Preparing', n: preparingOrders.length },
+    { key: 'ready', label: 'Ready', n: readyOrders.length },
+    { key: 'done', label: 'Done', n: completedOrders.length },
+  ];
+  const NAV = [
+    { key: 'orders', label: 'Orders', icon: 'receipt-outline' as const, on: 'receipt' as const },
+    { key: 'menu', label: 'Menu', icon: 'restaurant-outline' as const, on: 'restaurant' as const },
+    { key: 'analytics', label: 'Insights', icon: 'stats-chart-outline' as const, on: 'stats-chart' as const },
+  ];
+  const inr = (n: any) => `₹${Math.round(Number(n) || 0).toLocaleString('en-IN')}`;
+
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      {/* ── TOP BAR ── */}
-      <View style={styles.topBar}>
-        <View style={{ flex: 1, paddingRight: 8 }}>
-          <Text style={styles.topBarSubtitle}>STORE PARTNER</Text>
-          <Text style={styles.topBarTitle} numberOfLines={1}>
-            {(profile as any)?.store_name || 'Kitchen Dashboard'}
-          </Text>
-        </View>
+    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      <View style={styles.accentStrip} />
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          {/* Sound Alert Toggle */}
-          <TouchableOpacity
-            onPress={() => {
-              if (soundAlerts) {
-                stopKitchenAlarm();
-              }
-              setSoundAlerts(!soundAlerts);
-            }}
-            style={[styles.iconButton, soundAlerts && styles.iconButtonActive]}
-          >
-            <Ionicons name={soundAlerts ? 'notifications' : 'notifications-off-outline'} size={17} color={soundAlerts ? colors.storeAccent : colors.textMuted} />
-          </TouchableOpacity>
-
-          {/* Store Open/Close Toggle */}
-          <TouchableOpacity
-            onPress={toggleStoreStatus}
-            style={[styles.statusToggle, { backgroundColor: isOpen ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)' }]}
-          >
-            <View style={[styles.statusDot, { backgroundColor: isOpen ? '#86EFAC' : '#FCA5A5' }]} />
-            <Text style={[styles.statusToggleText, { color: isOpen ? '#86EFAC' : '#FCA5A5' }]}>
-              {isOpen ? 'ONLINE' : 'OFFLINE'}
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => {
-              try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
-              logout();
-            }}
-            style={styles.logoutBtn}
-          >
-            <Ionicons name="settings-outline" size={17} color="#FFF" />
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* ── EMERGENCY KITCHEN LOUD ALARM BANNER ── */}
-      {newOrders.length > 0 && (
-        <View style={styles.emergencyAlarmBanner}>
-          <View style={{ flex: 1, marginRight: 10 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <View style={styles.alarmRedDot} />
-              <Text style={styles.emergencyAlarmTitle}>
-                {newOrders.length} NEW ORDER{newOrders.length > 1 ? 'S' : ''} WAITING!
-              </Text>
-            </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 }}>
-              <Ionicons
-                name={isAlarmSilenced || !soundAlerts ? "volume-mute" : "volume-high"}
-                size={12}
-                color="rgba(255,255,255,0.8)"
-              />
-              <Text style={styles.emergencyAlarmSub}>
-                {isAlarmSilenced || !soundAlerts ? 'Buzzer silenced' : 'Loud buzzer sounding until accepted'}
-              </Text>
-            </View>
-          </View>
-          <TouchableOpacity
-            style={[styles.silenceAlarmBtn, isAlarmSilenced && { backgroundColor: 'rgba(255,255,255,0.1)' }]}
-            onPress={() => {
-              try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
-              if (isAlarmSilenced) {
-                setIsAlarmSilenced(false);
-                if (soundAlerts) startKitchenAlarm(newOrders.length);
-              } else {
-                setIsAlarmSilenced(true);
-                stopKitchenAlarm();
-              }
-            }}
-            activeOpacity={0.8}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              <Ionicons name={isAlarmSilenced ? "volume-high" : "volume-mute"} size={13} color="#FFF" />
-              <Text style={styles.silenceAlarmBtnText}>
-                {isAlarmSilenced ? 'Unmute' : 'Silence'}
-              </Text>
-            </View>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      {/* ── TODAY AT A GLANCE (server metrics) ── */}
-      <View style={styles.statsRow}>
-        <View style={[styles.statCard, { borderLeftColor: colors.storeAccent, borderLeftWidth: 3 }]}>
-          <Text style={styles.statLabel}>Today's sales</Text>
-          <Text style={[styles.statValue, { color: colors.storeAccent }]}>₹{statsToday ? statsToday.earnings : todayEarnings}</Text>
-          <Text style={styles.statSubText}>{statsToday ? statsToday.orders : todayOrdersList.length} orders</Text>
-        </View>
-
-        <View style={styles.statCard}>
-          <Text style={styles.statLabel}>In kitchen</Text>
-          <Text style={[styles.statValue, { color: inKitchenCount > 0 ? colors.primary : colors.textMain }]}>
-            {inKitchenCount}
-          </Text>
-          <Text style={styles.statSubText}>{newOrders.length} new</Text>
-        </View>
-
-        <View style={styles.statCard}>
-          <Text style={styles.statLabel}>Avg prep</Text>
-          <Text style={styles.statValue}>{statsToday?.avgPrepMins != null ? `${statsToday.avgPrepMins}m` : '–'}</Text>
-          <Text style={styles.statSubText}>Today</Text>
-        </View>
-
-        <View style={styles.statCard}>
-          <Text style={styles.statLabel}>Delivered</Text>
-          <Text style={styles.statValue}>{statsToday?.delivered ?? 0}</Text>
-          <Text style={styles.statSubText}>{statsToday?.cancelled ? `${statsToday.cancelled} cancelled` : 'Today'}</Text>
-        </View>
-      </View>
-
-      {/* ── MAIN TABS ── */}
-      <View style={styles.mainTabs}>
-        {MAIN_TABS.map(t => (
-          <TouchableOpacity
-            key={t.key}
-            onPress={() => {
-              try { Haptics.selectionAsync(); } catch {}
-              setActiveTab(t.key);
-            }}
-            style={[styles.mainTab, activeTab === t.key && styles.mainTabActive, { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }]}
-          >
-            <Ionicons
-              name={t.icon}
-              size={15}
-              color={activeTab === t.key ? colors.primary : colors.textMuted}
-              style={{ marginRight: 6 }}
-            />
-            <Text style={[styles.mainTabText, activeTab === t.key && styles.mainTabTextActive]}>
-              {t.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      {/* ── ORDERS TAB ── */}
+      {/* ── ORDERS ── */}
       {activeTab === 'orders' && (
         <View style={{ flex: 1 }}>
-          {/* Sub Tabs */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.subTabsScroll} contentContainerStyle={styles.subTabsContainer}>
-            {ORDER_SUB_TABS.map(t => (
+          <View style={styles.headerBlock}>
+            <View style={styles.headerRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.roleLabel}>Store partner</Text>
+                <Text style={styles.storeTitle} numberOfLines={1}>{(profile as any)?.store_name || (profile as any)?.name || 'Your store'}</Text>
+              </View>
               <TouchableOpacity
-                key={t.key}
+                accessibilityLabel={soundAlerts ? 'Turn order sound off' : 'Turn order sound on'}
                 onPress={() => {
-                  try { Haptics.selectionAsync(); } catch {}
-                  setOrderSubTab(t.key);
+                  if (soundAlerts) stopKitchenAlarm();
+                  setSoundAlerts(!soundAlerts);
                 }}
-                style={[styles.subTab, orderSubTab === t.key && styles.subTabActive, { flexDirection: 'row', alignItems: 'center' }]}
+                style={styles.roundBtn}
               >
-                <Ionicons
-                  name={t.icon}
-                  size={13}
-                  color={orderSubTab === t.key ? colors.storeAccent : colors.textMuted}
-                  style={{ marginRight: 5 }}
-                />
-                <Text style={[styles.subTabText, orderSubTab === t.key && styles.subTabTextActive]}>
-                  {t.label} ({tabCounts[t.key]})
-                </Text>
+                <Ionicons name={soundAlerts ? 'notifications' : 'notifications-off-outline'} size={18} color={soundAlerts ? colors.textMain : colors.textSubtle} />
               </TouchableOpacity>
-            ))}
-          </ScrollView>
+              <TouchableOpacity
+                onPress={toggleStoreStatus}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: isOpen }}
+                style={[styles.openToggle, isOpen ? styles.openOn : styles.openOff]}
+              >
+                <View style={[styles.openDot, { backgroundColor: isOpen ? colors.success : colors.errorText }]} />
+                <Text style={[styles.openText, { color: isOpen ? colors.success : colors.errorText }]}>{isOpen ? 'Open' : 'Closed'}</Text>
+              </TouchableOpacity>
+            </View>
 
-          {/* Search Bar */}
-          <View style={styles.searchBarContainer}>
-            <TextInput
-              style={styles.searchInput}
-              value={orderSearch}
-              onChangeText={setOrderSearch}
-              placeholder="Search student, phone, dish or order ID"
-              placeholderTextColor={colors.textMuted}
-            />
-            {orderSearch.length > 0 && (
-              <TouchableOpacity onPress={() => setOrderSearch('')} style={styles.clearSearchBtn}>
-                <Ionicons name="close-circle" size={18} color={colors.textMuted} />
+            <View style={styles.tiles}>
+              <View style={styles.tile}>
+                <Text style={styles.tileLabel}>Today</Text>
+                <Text style={styles.tileValue}>{inr(statsToday ? statsToday.earnings : todayEarnings)}</Text>
+              </View>
+              <View style={styles.tile}>
+                <Text style={styles.tileLabel}>In kitchen</Text>
+                <Text style={styles.tileValue}>{inKitchenCount}</Text>
+              </View>
+              <View style={styles.tile}>
+                <Text style={styles.tileLabel}>Avg ticket</Text>
+                <Text style={styles.tileValue}>{inr(statsToday?.avgTicket ?? 0)}</Text>
+              </View>
+            </View>
+
+            {newOrders.length > 0 && soundAlerts && !isAlarmSilenced ? (
+              <TouchableOpacity
+                style={styles.alarmBar}
+                onPress={() => { setIsAlarmSilenced(true); stopKitchenAlarm(); }}
+                activeOpacity={0.85}
+              >
+                <Ionicons name="volume-high" size={16} color={colors.onPrimary} />
+                <Text style={styles.alarmText}>{newOrders.length} new order{newOrders.length > 1 ? 's' : ''} waiting · tap to silence</Text>
               </TouchableOpacity>
-            )}
+            ) : null}
+
+            <View style={styles.segment}>
+              {SEG.map(t => {
+                const on = orderSubTab === t.key;
+                return (
+                  <TouchableOpacity
+                    key={t.key}
+                    onPress={() => { try { Haptics.selectionAsync(); } catch {} setOrderSubTab(t.key); }}
+                    style={[styles.segBtn, on && styles.segBtnOn]}
+                  >
+                    <Text style={[styles.segText, on && styles.segTextOn]} numberOfLines={1}>{t.label} · {t.n}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
           </View>
 
-          {/* Orders FlatList */}
           <FlatList
             data={filteredTabOrders}
             renderItem={renderOrderCard}
             keyExtractor={item => item.id || item._id}
-            contentContainerStyle={{ padding: spacing.lg, paddingBottom: 40 }}
+            contentContainerStyle={{ padding: 20, paddingTop: 16, gap: 12 }}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.storeAccent} />}
+            ListHeaderComponent={orderSubTab === 'done' ? (
+              <View style={styles.searchBox}>
+                <Ionicons name="search" size={18} color={colors.textMuted} />
+                <TextInput style={styles.searchInput} value={orderSearch} onChangeText={setOrderSearch} placeholder="Search student, dish or order ID" />
+              </View>
+            ) : null}
             ListEmptyComponent={
               <View style={styles.emptyState}>
-                <Ionicons name="restaurant-outline" size={44} color={colors.textSubtle} style={{ marginBottom: 8 }} />
-                <Text style={styles.emptyTitle}>
-                  {orderSearch ? 'No matching orders found' : 'Queue is all clear'}
-                </Text>
-                <Text style={styles.emptyText}>
-                  {orderSearch ? 'Try a different student name or order ID' : 'New student orders will appear here automatically'}
-                </Text>
+                <Ionicons name="restaurant-outline" size={40} color={colors.textSubtle} style={{ marginBottom: 8 }} />
+                <Text style={styles.emptyTitle}>{orderSearch ? 'No matching orders' : 'All clear'}</Text>
+                <Text style={styles.emptyText}>{orderSearch ? 'Try another name or order ID.' : 'New orders show up here with a sound.'}</Text>
               </View>
             }
           />
         </View>
       )}
 
-      {/* ── MENU TAB ── */}
+      {/* ── MENU ── */}
       {activeTab === 'menu' && (
         <View style={{ flex: 1 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.lg, gap: 12 }}>
-            <TouchableOpacity
-              style={[styles.addMenuBtn, { flex: 1, marginBottom: 0 }]}
-              onPress={() => {
-                setMenuForm({ name: '', price: '', desc: '', category: 'Snacks', isVeg: true });
-                setEditingMenuId(null);
-                setShowMenuForm(true);
-              }}
-            >
-              <Text style={styles.addMenuBtnText}>+ Add New Dish</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Category Filter Pills */}
-          <View style={{ paddingHorizontal: spacing.lg, paddingVertical: spacing.md }}>
+          <View style={styles.headerBlock}>
+            <View style={styles.headerRow}>
+              <Text style={[styles.storeTitle, { flex: 1 }]}>Menu</Text>
+              <TouchableOpacity
+                style={styles.addDishBtn}
+                onPress={() => {
+                  setMenuForm({ name: '', price: '', desc: '', category: 'Snacks', isVeg: true });
+                  setEditingMenuId(null);
+                  setShowMenuForm(true);
+                }}
+              >
+                <Ionicons name="add" size={18} color={colors.onPrimary} />
+                <Text style={styles.addDishText}>Add dish</Text>
+              </TouchableOpacity>
+            </View>
+            <View style={styles.searchBox}>
+              <Ionicons name="search" size={18} color={colors.textMuted} />
+              <TextInput style={styles.searchInput} value={menuSearch} onChangeText={setMenuSearch} placeholder="Search your menu" />
+            </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
               {['All', ...CATEGORIES].map(cat => (
-                <TouchableOpacity
-                  key={cat}
-                  onPress={() => setMenuCategoryFilter(cat)}
-                  style={[styles.catChip, menuCategoryFilter === cat && styles.catChipActive]}
-                >
+                <TouchableOpacity key={cat} onPress={() => setMenuCategoryFilter(cat)} style={[styles.catChip, menuCategoryFilter === cat && styles.catChipActive]}>
                   <Text style={[styles.catChipText, menuCategoryFilter === cat && styles.catChipTextActive]}>{cat}</Text>
                 </TouchableOpacity>
               ))}
             </ScrollView>
+            <Text style={styles.helpText}>Turn a dish off when it runs out. Students see it as sold out right away. Long-press the edit button to delete.</Text>
           </View>
-
           <FlatList
-            data={menuItems.filter(item => menuCategoryFilter === 'All' || item.category === menuCategoryFilter)}
+            data={filteredMenu}
             renderItem={renderMenuItem}
             keyExtractor={item => item.id || item._id}
-            contentContainerStyle={{ padding: spacing.lg, paddingBottom: 40 }}
+            contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24 }}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.storeAccent} />}
             ListEmptyComponent={
               <View style={styles.emptyState}>
                 <Ionicons name="fast-food-outline" size={40} color={colors.textSubtle} style={{ marginBottom: 8 }} />
-                <Text style={styles.emptyTitle}>No menu items found</Text>
-                <Text style={styles.emptyText}>Add your first dish to start receiving campus orders</Text>
+                <Text style={styles.emptyTitle}>{menuSearch ? 'No dish matches' : 'No dishes yet'}</Text>
+                <Text style={styles.emptyText}>{menuSearch ? 'Try another name.' : 'Add your first dish to start taking orders.'}</Text>
               </View>
             }
           />
         </View>
       )}
 
-      {/* ── ANALYTICS TAB ── */}
+      {/* ── INSIGHTS ── */}
       {activeTab === 'analytics' && (
         <ScrollView
-          contentContainerStyle={{ padding: spacing.lg, paddingBottom: 40 }}
+          contentContainerStyle={{ padding: 20, paddingTop: 18, gap: 14 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.storeAccent} />}
         >
-          {/* Time Filter Pills */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexDirection: 'row', gap: 8, marginBottom: spacing.md }}>
+          <Text style={styles.storeTitle}>Insights</Text>
+          <View style={styles.segment}>
             {[
               { key: 'today', label: 'Today' },
-              { key: 'week', label: 'Last 7 days' },
-              { key: 'month', label: 'This month' },
-              { key: 'all', label: 'All time' },
-            ].map(t => (
-              <TouchableOpacity
-                key={t.key}
-                onPress={() => setTimeFilter(t.key as any)}
-                style={[styles.subTab, timeFilter === t.key && styles.subTabActive]}
-              >
-                <Text style={[styles.subTabText, timeFilter === t.key && styles.subTabTextActive]}>{t.label}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-
-          {/* Sales summary (server metrics) */}
-          <View style={styles.analyticsCard}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md }}>
-              <Text style={styles.analyticsTitle}>Sales</Text>
-              {!statsRange ? <ActivityIndicator size="small" color={colors.storeAccent} /> : null}
-            </View>
-            <View style={styles.analyticsRow}>
-              <View style={styles.analyticsStat}>
-                <Text style={styles.analyticsStatValue}>₹{statsRange?.earnings ?? 0}</Text>
-                <Text style={styles.analyticsStatLabel}>Food sales</Text>
-              </View>
-              <View style={styles.analyticsStat}>
-                <Text style={styles.analyticsStatValue}>{statsRange?.orders ?? 0}</Text>
-                <Text style={styles.analyticsStatLabel}>Paid orders</Text>
-              </View>
-              <View style={styles.analyticsStat}>
-                <Text style={styles.analyticsStatValue}>₹{statsRange?.avgTicket ?? 0}</Text>
-                <Text style={styles.analyticsStatLabel}>Avg order</Text>
-              </View>
-            </View>
-            <View style={[styles.analyticsRow, { marginTop: spacing.md }]}>
-              <View style={styles.analyticsStat}>
-                <Text style={styles.analyticsStatValue}>{statsRange?.delivered ?? 0}</Text>
-                <Text style={styles.analyticsStatLabel}>Delivered</Text>
-              </View>
-              <View style={styles.analyticsStat}>
-                <Text style={styles.analyticsStatValue}>{statsRange?.itemsSold ?? 0}</Text>
-                <Text style={styles.analyticsStatLabel}>Items sold</Text>
-              </View>
-              <View style={styles.analyticsStat}>
-                <Text style={[styles.analyticsStatValue, (statsRange?.cancelRate || 0) > 5 && { color: colors.errorText }]}>{statsRange?.cancelRate ?? 0}%</Text>
-                <Text style={styles.analyticsStatLabel}>Cancelled</Text>
-              </View>
-            </View>
-            <View style={[styles.analyticsRow, { marginTop: spacing.md }]}>
-              <View style={styles.analyticsStat}>
-                <Text style={styles.analyticsStatValue}>{statsRange?.avgAcceptMins != null ? `${statsRange.avgAcceptMins}m` : '–'}</Text>
-                <Text style={styles.analyticsStatLabel}>Time to accept</Text>
-              </View>
-              <View style={styles.analyticsStat}>
-                <Text style={styles.analyticsStatValue}>{statsRange?.avgPrepMins != null ? `${statsRange.avgPrepMins}m` : '–'}</Text>
-                <Text style={styles.analyticsStatLabel}>Prep time</Text>
-              </View>
-              <View style={styles.analyticsStat}>
-                <Text style={styles.analyticsStatValue}>{statsRange?.rating != null ? `${statsRange.rating}★` : '–'}</Text>
-                <Text style={styles.analyticsStatLabel}>{statsRange?.ratingCount ? `${statsRange.ratingCount} ratings` : 'No ratings'}</Text>
-              </View>
-            </View>
+              { key: 'week', label: '7 days' },
+              { key: 'month', label: 'Month' },
+              { key: 'all', label: 'All' },
+            ].map(t => {
+              const on = timeFilter === t.key;
+              return (
+                <TouchableOpacity key={t.key} onPress={() => setTimeFilter(t.key as any)} style={[styles.segBtn, on && styles.segBtnOn]}>
+                  <Text style={[styles.segText, on && styles.segTextOn]}>{t.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
 
-          {/* Last 7 days */}
-          {statsToday?.last7Days?.length ? (() => {
-            const days: any[] = statsToday.last7Days;
-            const max = Math.max(1, ...days.map(d => d.value));
-            const WD = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
-            return (
-              <View style={styles.analyticsCard}>
-                <Text style={[styles.analyticsTitle, { marginBottom: spacing.md }]}>Last 7 days</Text>
-                <View style={{ flexDirection: 'row', alignItems: 'flex-end', height: 110, gap: 8 }}>
+          <View style={styles.bigCard}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+              <View>
+                <Text style={styles.tileLabel}>Food sales</Text>
+                <Text style={styles.bigValue}>{inr(statsRange?.earnings)}</Text>
+              </View>
+              {!statsRange ? <ActivityIndicator size="small" color={colors.storeAccent} /> : (
+                <Text style={styles.bigSub}>{statsRange.orders} orders · {statsRange.itemsSold} items</Text>
+              )}
+            </View>
+            {statsToday?.last7Days?.length ? (() => {
+              const days: any[] = statsToday.last7Days;
+              const max = Math.max(1, ...days.map(d => d.value));
+              const WD = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+              return (
+                <View style={{ flexDirection: 'row', alignItems: 'flex-end', height: 120, gap: 10, marginTop: 14 }}>
                   {days.map((d, i) => (
-                    <View key={d.date} style={{ flex: 1, alignItems: 'center' }}>
-                      <Text style={{ fontSize: 9, color: colors.textSubtle, marginBottom: 3 }}>{d.value ? `₹${Math.round(d.value)}` : ''}</Text>
-                      <View style={{ width: '100%', height: Math.max(3, (d.value / max) * 80), borderRadius: 4, backgroundColor: i === days.length - 1 ? colors.storeAccent : 'rgba(52,211,153,0.35)' }} />
-                      <Text style={{ fontSize: 10, color: colors.textMuted, marginTop: 4 }}>{WD[d.weekday]}</Text>
+                    <View key={d.date} style={{ flex: 1, alignItems: 'center', justifyContent: 'flex-end', height: '100%' }}>
+                      <View style={{ width: '100%', height: Math.max(4, (d.value / max) * 96), borderTopLeftRadius: 6, borderTopRightRadius: 6, borderBottomLeftRadius: 2, borderBottomRightRadius: 2, backgroundColor: i === days.length - 1 ? colors.storeAccent : 'rgba(52,211,153,0.35)' }} />
+                      <Text style={{ fontSize: 11, color: colors.textMuted, marginTop: 6 }}>{WD[d.weekday]}</Text>
                     </View>
                   ))}
                 </View>
-              </View>
-            );
-          })() : null}
-
-          {/* Export Button */}
-          <TouchableOpacity onPress={exportToExcel} style={styles.exportBtn}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-              <Ionicons name="download-outline" size={16} color={colors.storeAccent} />
-              <Text style={styles.exportBtnText}>Export recent orders (CSV)</Text>
-            </View>
-          </TouchableOpacity>
-
-          {/* Top Selling Dishes */}
-          <View style={styles.analyticsCard}>
-            <Text style={styles.analyticsTitle}>Top dishes</Text>
-            {!statsRange?.topDishes?.length ? (
-              <Text style={styles.emptyText}>No sales in this period</Text>
-            ) : (
-              statsRange.topDishes.map((d: any, i: number) => {
-                const pct = Math.round((d.qty / Math.max(1, statsRange.topDishes[0].qty)) * 100);
-                return (
-                  <View key={d.name} style={styles.dishLeaderboardRow}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                      <Text style={styles.dishName}>{i + 1}. {d.name}</Text>
-                      <Text style={styles.dishStatHighlight}>₹{d.revenue} · {d.qty} sold</Text>
-                    </View>
-                    <View style={styles.progressBarTrack}>
-                      <View style={[styles.progressBarFill, { width: `${pct}%` }]} />
-                    </View>
-                  </View>
-                );
-              })
-            )}
+              );
+            })() : null}
+            <Text style={[styles.helpText, { marginTop: 8 }]}>Bars show the last 7 days. Sales are food value, before Zappit fees.</Text>
           </View>
+
+          <View style={styles.tiles}>
+            <View style={styles.tile}>
+              <Text style={styles.tileLabel}>Avg ticket</Text>
+              <Text style={styles.tileValue}>{inr(statsRange?.avgTicket)}</Text>
+            </View>
+            <View style={styles.tile}>
+              <Text style={styles.tileLabel}>Avg prep</Text>
+              <Text style={styles.tileValue}>{statsRange?.avgPrepMins != null ? `${statsRange.avgPrepMins} min` : '–'}</Text>
+            </View>
+            <View style={styles.tile}>
+              <Text style={styles.tileLabel}>Rating</Text>
+              <Text style={styles.tileValue}>{statsRange?.rating != null ? `${statsRange.rating} ★` : '–'}</Text>
+            </View>
+          </View>
+          <View style={styles.tiles}>
+            <View style={styles.tile}>
+              <Text style={styles.tileLabel}>Delivered</Text>
+              <Text style={styles.tileValue}>{statsRange?.delivered ?? 0}</Text>
+            </View>
+            <View style={styles.tile}>
+              <Text style={styles.tileLabel}>Accept in</Text>
+              <Text style={styles.tileValue}>{statsRange?.avgAcceptMins != null ? `${statsRange.avgAcceptMins} min` : '–'}</Text>
+            </View>
+            <View style={styles.tile}>
+              <Text style={styles.tileLabel}>Cancelled</Text>
+              <Text style={[styles.tileValue, (statsRange?.cancelRate || 0) > 5 && { color: colors.errorText }]}>{statsRange?.cancelRate ?? 0}%</Text>
+            </View>
+          </View>
+
+          <View style={styles.listCard}>
+            <Text style={styles.listTitle}>Top dishes</Text>
+            {!statsRange?.topDishes?.length ? (
+              <Text style={[styles.helpText, { paddingVertical: 12 }]}>No sales in this period.</Text>
+            ) : statsRange.topDishes.map((d: any, i: number) => (
+              <View key={d.name} style={styles.topRow}>
+                <Text style={styles.topRank}>{i + 1}</Text>
+                <Text style={styles.topName} numberOfLines={1}>{d.name}</Text>
+                <Text style={styles.topSold}>{d.qty} sold</Text>
+              </View>
+            ))}
+          </View>
+
+          <TouchableOpacity onPress={exportToExcel} style={styles.secondaryBtn}>
+            <Ionicons name="download-outline" size={18} color={colors.textMain} />
+            <Text style={styles.secondaryBtnText}>Export orders (Excel)</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={() => Alert.alert('Sign out', 'Are you sure?', [{ text: 'Cancel', style: 'cancel' }, { text: 'Sign out', style: 'destructive', onPress: logout }])}
+            style={[styles.secondaryBtn, { borderColor: 'transparent', backgroundColor: 'transparent' }]}
+          >
+            <Ionicons name="log-out-outline" size={18} color={colors.errorText} />
+            <Text style={[styles.secondaryBtnText, { color: colors.errorText }]}>Sign out</Text>
+          </TouchableOpacity>
         </ScrollView>
       )}
+
+      {/* ── BOTTOM NAV ── */}
+      <View style={styles.bottomNav}>
+        {NAV.map(n => {
+          const on = activeTab === n.key;
+          return (
+            <TouchableOpacity key={n.key} style={styles.navItem} onPress={() => { try { Haptics.selectionAsync(); } catch {} setActiveTab(n.key); }}>
+              <View>
+                <Ionicons name={on ? n.on : n.icon} size={22} color={on ? colors.primary : colors.textMuted} />
+                {n.key === 'orders' && newOrders.length > 0 ? <View style={styles.navBadge}><Text style={styles.navBadgeText}>{newOrders.length}</Text></View> : null}
+              </View>
+              <Text style={[styles.navLabel, on && { color: colors.primary, fontWeight: '700' }]}>{n.label}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
 
       {/* ── MENU FORM MODAL ── */}
       <Modal visible={showMenuForm} animationType="slide" transparent>
@@ -1133,6 +973,61 @@ const StoreDashboardScreen = () => {
 
 // ── Styles ──
 const styles = StyleSheet.create({
+  accentStrip: { height: 3, backgroundColor: colors.storeAccent },
+  headerBlock: { paddingHorizontal: 20, paddingTop: 18, gap: 14 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  roleLabel: { fontSize: 12, fontWeight: '600', color: colors.storeAccent, letterSpacing: 0.4 },
+  storeTitle: { fontSize: 22, fontWeight: '800', color: colors.textMain, letterSpacing: -0.4 },
+  roundBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.cardBg, alignItems: 'center', justifyContent: 'center' },
+  openToggle: { height: 40, paddingLeft: 10, paddingRight: 14, borderRadius: 20, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  openOn: { backgroundColor: colors.successGlow, borderColor: 'rgba(52,211,153,0.4)' },
+  openOff: { backgroundColor: colors.errorGlow, borderColor: 'rgba(248,113,113,0.4)' },
+  openDot: { width: 10, height: 10, borderRadius: 5 },
+  openText: { fontSize: 14, fontWeight: '700' },
+  tiles: { flexDirection: 'row', gap: 8 },
+  tile: { flex: 1, padding: 12, borderRadius: 14, backgroundColor: colors.cardBg, gap: 4 },
+  tileLabel: { fontSize: 12, fontWeight: '600', color: colors.textMuted },
+  tileValue: { fontSize: 20, fontWeight: '800', color: colors.textMain },
+  alarmBar: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.primary, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 },
+  alarmText: { flex: 1, fontSize: 13, fontWeight: '700', color: colors.onPrimary },
+  segment: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: 14, backgroundColor: colors.cardBg },
+  segBtn: { flex: 1, height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  segBtnOn: { backgroundColor: '#FFFFFF' },
+  segText: { fontSize: 13, fontWeight: '600', color: colors.textMuted },
+  segTextOn: { color: colors.onPrimary, fontWeight: '700' },
+  orderMeta: { fontSize: 13, color: colors.textMuted, marginTop: 2 },
+  paidPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: colors.successGlow },
+  paidPillText: { fontSize: 12, fontWeight: '700', color: colors.success },
+  noteText: { fontSize: 13, color: '#FFE08A' },
+  prepLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  prepLineText: { fontSize: 13, color: colors.adminAccentText, fontWeight: '600' },
+  ghostBtn: { width: 48, height: 48, borderRadius: 14, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.borderStrong, alignItems: 'center', justifyContent: 'center' },
+  primaryAction: { flex: 1, height: 48, borderRadius: 14, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  primaryActionText: { fontSize: 15, fontWeight: '800', color: colors.onPrimary },
+  searchBox: { height: 46, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, borderRadius: 14, backgroundColor: colors.cardBg, borderWidth: 1, borderColor: colors.borderColor },
+  menuRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: colors.divider },
+  menuItemMeta: { fontSize: 13, color: colors.textMuted, marginTop: 2 },
+  editBtn: { width: 40, height: 40, borderRadius: 12, backgroundColor: colors.cardBg, borderWidth: 1, borderColor: colors.borderColor, alignItems: 'center', justifyContent: 'center' },
+  addDishBtn: { height: 40, paddingHorizontal: 14, borderRadius: 12, backgroundColor: colors.primary, flexDirection: 'row', alignItems: 'center', gap: 4 },
+  addDishText: { fontSize: 14, fontWeight: '800', color: colors.onPrimary },
+  helpText: { fontSize: 13, color: colors.textMuted, lineHeight: 18 },
+  bigCard: { borderRadius: 18, backgroundColor: colors.cardBg, padding: 16 },
+  bigValue: { fontSize: 30, fontWeight: '800', color: colors.textMain, letterSpacing: -0.5, marginTop: 2 },
+  bigSub: { fontSize: 13, fontWeight: '700', color: colors.storeAccent },
+  listCard: { borderRadius: 18, backgroundColor: colors.cardBg, paddingHorizontal: 16, paddingVertical: 6 },
+  listTitle: { fontSize: 15, fontWeight: '700', color: colors.textMain, paddingTop: 10, paddingBottom: 4 },
+  topRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.divider },
+  topRank: { width: 24, fontSize: 14, fontWeight: '800', color: colors.textMuted },
+  topName: { flex: 1, fontSize: 15, fontWeight: '600', color: colors.textMain },
+  topSold: { fontSize: 14, color: colors.textMuted },
+  secondaryBtn: { height: 48, borderRadius: 14, backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.borderStrong, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  secondaryBtnText: { fontSize: 15, fontWeight: '600', color: colors.textMain },
+  bottomNav: { flexDirection: 'row', backgroundColor: colors.navBg, borderTopWidth: 1, borderTopColor: colors.divider, paddingTop: 10, paddingBottom: 8 },
+  navItem: { flex: 1, alignItems: 'center', gap: 4 },
+  navLabel: { fontSize: 12, fontWeight: '600', color: colors.textMuted },
+  navBadge: { position: 'absolute', top: -4, right: -10, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: colors.error, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  navBadgeText: { fontSize: 10, fontWeight: '800', color: '#FFFFFF' },
+
   container: { flex: 1, backgroundColor: colors.bgColor },
 
   // Top Bar
@@ -1212,20 +1107,13 @@ const styles = StyleSheet.create({
     borderColor: colors.borderColor,
     paddingHorizontal: spacing.md,
   },
-  searchInput: { flex: 1, height: 40, fontSize: 13, color: colors.textMain },
+  searchInput: { flex: 1, fontSize: 15, color: colors.textMain },
   clearSearchBtn: { padding: 6 },
 
   // Order Card
-  orderCard: {
-    backgroundColor: colors.cardBg,
-    borderRadius: radius.lg,
-    padding: spacing.md,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.borderColor,
-  },
-  orderHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
-  orderIdText: { fontSize: 16, fontWeight: '800', color: colors.textMain, fontFamily: 'monospace' },
+  orderCard: { backgroundColor: colors.cardBg, borderRadius: 18, padding: 16, borderWidth: 1, borderColor: colors.divider, gap: 12 },
+  orderHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 },
+  orderIdText: { fontSize: 17, fontWeight: '800', color: colors.textMain },
   paidBadge: { backgroundColor: 'rgba(16,185,129,0.15)', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4 },
   paidBadgeText: { color: colors.storeAccent, fontSize: 10, fontWeight: '800' },
   orderTime: { fontSize: 11, color: colors.textMuted, marginTop: 2 },
@@ -1257,23 +1145,16 @@ const styles = StyleSheet.create({
   callBtnText: { color: colors.storeAccent, fontSize: 12, fontWeight: '700' },
 
   // Note Box
-  noteBox: {
-    backgroundColor: 'rgba(245,158,11,0.1)',
-    borderLeftWidth: 3,
-    borderLeftColor: '#F59E0B',
-    padding: 8,
-    borderRadius: radius.sm,
-    marginBottom: 8,
-  },
+  noteBox: { backgroundColor: 'rgba(255,193,7,0.1)', paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12 },
   noteTitle: { fontSize: 11, fontWeight: '800', color: '#F59E0B' },
   noteContent: { fontSize: 12, color: '#FDE68A', fontStyle: 'italic', marginTop: 1 },
 
   // Items
   orderItems: { marginBottom: spacing.sm, paddingTop: 4, borderTopWidth: 1, borderTopColor: colors.borderColor },
-  itemRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 2 },
-  itemQty: { width: 28, fontSize: 13, fontWeight: '800', color: colors.storeAccent },
-  itemName: { flex: 1, fontSize: 13, color: colors.textMain },
-  itemPrice: { fontSize: 13, fontWeight: '700', color: colors.textMuted },
+  itemRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  itemQty: { fontSize: 15, fontWeight: '800', color: colors.primary },
+  itemName: { flex: 1, fontSize: 15, color: colors.textMain },
+  itemPrice: { fontSize: 15, color: colors.textMuted },
 
   // Order Footer
   orderFooter: {
@@ -1285,7 +1166,7 @@ const styles = StyleSheet.create({
     borderTopColor: colors.borderColor,
   },
   footerLabel: { fontSize: 9, color: colors.textMuted, fontWeight: '700', textTransform: 'uppercase' },
-  orderTotal: { fontSize: 18, fontWeight: '800', color: colors.storeAccent },
+  orderTotal: { fontSize: 16, fontWeight: '800', color: colors.textMain },
   actionBtn: { paddingHorizontal: 16, paddingVertical: 9, borderRadius: 10 },
   actionBtnText: { color: '#fff', fontWeight: '700', fontSize: 13 },
   deliveredBadge: { backgroundColor: 'rgba(16,185,129,0.15)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
@@ -1376,10 +1257,10 @@ const styles = StyleSheet.create({
     color: colors.textMain,
     marginBottom: spacing.sm,
   },
-  catChip: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 20, backgroundColor: colors.cardBg, borderWidth: 1, borderColor: colors.borderColor, marginRight: 8 },
-  catChipActive: { backgroundColor: 'rgba(16,185,129,0.15)', borderColor: colors.storeAccent },
+  catChip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 20, backgroundColor: colors.cardBg, borderWidth: 1, borderColor: colors.borderColor },
+  catChipActive: { backgroundColor: '#FFFFFF', borderColor: '#FFFFFF' },
   catChipText: { fontSize: 13, fontWeight: '600', color: colors.textMuted },
-  catChipTextActive: { color: colors.storeAccent },
+  catChipTextActive: { color: colors.onPrimary },
   modalBtn: { paddingVertical: 14, borderRadius: radius.md, alignItems: 'center' },
 
   // Emergency Alarm Banner
