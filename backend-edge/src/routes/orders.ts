@@ -767,6 +767,9 @@ orders.post('/orders/:id/rating', async (c) => {
     if (order.userId !== user.uid && user.role !== 'admin') {
       return c.json({ success: false, error: 'Forbidden: You can only rate your own orders' }, 403);
     }
+    if (order.orderStatus !== 'delivered') {
+      return c.json({ success: false, error: 'You can rate an order once it is delivered' }, 400);
+    }
 
     const updated = await prisma.order.update({
       where: { id },
@@ -799,6 +802,77 @@ orders.post('/orders/:id/rating', async (c) => {
     }
 
     return c.json({ success: true, order: updated });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+// Riders share their location while they have orders on the way. One Config row per
+// rider ("rider_loc_<uid>") holds the latest fix, so no table change is needed.
+const RIDER_LOCATION_FRESH_MS = 2 * 60 * 1000;
+
+// POST /api/orders/rider-location  { lat, lng }  (delivery partners only)
+orders.post('/orders/rider-location', async (c) => {
+  try {
+    const user = c.get('user');
+    if (user.role !== 'delivery') return c.json({ success: false, error: 'Forbidden' }, 403);
+    if (isRateLimited(`rider_loc_${user.uid}`, 20, 60000)) {
+      return c.json({ success: false, error: 'Too many updates' }, 429);
+    }
+    const { lat, lng } = await c.req.json();
+    const la = Number(lat);
+    const ln = Number(lng);
+    if (!Number.isFinite(la) || !Number.isFinite(ln) || Math.abs(la) > 90 || Math.abs(ln) > 180) {
+      return c.json({ success: false, error: 'Invalid location' }, 400);
+    }
+    const prisma = getPrisma(c.env.DB);
+    const value = JSON.stringify({ lat: la, lng: ln, at: new Date().toISOString() });
+    await prisma.config.upsert({
+      where: { key: `rider_loc_${user.uid}` },
+      create: { key: `rider_loc_${user.uid}`, value },
+      update: { value },
+    });
+    return c.json({ success: true });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+// GET /api/orders/:id/rider  Rider name, phone and live location for the customer's order
+orders.get('/orders/:id/rider', async (c) => {
+  try {
+    const user = c.get('user');
+    const id = c.req.param('id');
+    const prisma = getPrisma(c.env.DB);
+    const order = await prisma.order.findUnique({ where: { id } });
+    if (!order) return c.json({ success: false, error: 'Order not found' }, 404);
+    if (order.userId !== user.uid && user.role !== 'admin') {
+      return c.json({ success: false, error: 'Forbidden' }, 403);
+    }
+    const meta = parseNoteMetadata(order.additionalNote);
+    const onTheWay = ['out_for_delivery', 'picked_up'].includes(order.orderStatus);
+    if (!meta.picked_up_by || !onTheWay) {
+      return c.json({ success: true, rider: null, status: order.orderStatus });
+    }
+    const [staff, loc] = await Promise.all([
+      prisma.staff.findUnique({ where: { id: meta.picked_up_by }, select: { name: true, phone: true } }),
+      prisma.config.findUnique({ where: { key: `rider_loc_${meta.picked_up_by}` } }),
+    ]);
+    let location: { lat: number; lng: number; at: string } | null = null;
+    try {
+      const v = loc ? JSON.parse(loc.value) : null;
+      if (v && Date.now() - new Date(v.at).getTime() < RIDER_LOCATION_FRESH_MS) location = v;
+    } catch {}
+    return c.json({
+      success: true,
+      status: order.orderStatus,
+      rider: {
+        name: staff?.name || 'Your rider',
+        phone: staff?.phone || null,
+        picked_up_at: meta.picked_up_at,
+        location,
+      },
+    });
   } catch (err: any) {
     return c.json({ success: false, error: err.message }, 500);
   }
