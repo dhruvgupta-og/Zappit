@@ -12,6 +12,7 @@ import { typography, spacing, radius } from '../theme/typography';
 import { Order } from '../types';
 import { playOrderAlert } from '../utils/notifications';
 import { showToast } from '../store/toastStore';
+import { useRiderLocation } from '../hooks/useRiderLocation';
 
 const TABS = [
   { key: 'new', label: 'Ready Pickup', icon: 'cube-outline' as const },
@@ -19,7 +20,7 @@ const TABS = [
   { key: 'completed', label: 'Delivered', icon: 'checkmark-done-circle-outline' as const },
 ];
 
-const PAYOUT_PER_DELIVERY = 10; // ₹10 fixed rider payout per campus trip
+const DEFAULT_PAYOUT = 10; // used until the server sends the configured payout
 
 const DeliveryDashboardScreen = () => {
   const profile = useAuthStore(s => s.profile);
@@ -44,6 +45,24 @@ const DeliveryDashboardScreen = () => {
 
   const prevPickupCount = useRef(-1);
 
+  // Server-computed rider metrics (own trips only, dated by delivery time, IST days)
+  const [statsToday, setStatsToday] = useState<any>(null);
+  const [statsAll, setStatsAll] = useState<any>(null);
+  const fetchStats = useCallback(async () => {
+    try {
+      const [t, a] = await Promise.all([ordersApi.getDeliveryStats('today'), ordersApi.getDeliveryStats('all')]);
+      if (t?.success) setStatsToday(t);
+      if (a?.success) setStatsAll(a);
+    } catch (err) {
+      console.error('Failed to fetch rider stats:', err);
+    }
+  }, []);
+  useEffect(() => {
+    fetchStats();
+    const iv = setInterval(fetchStats, 30000);
+    return () => clearInterval(iv);
+  }, [fetchStats]);
+
   const fetchOrders = useCallback(async () => {
     try {
       const res = await ordersApi.getOrders();
@@ -55,7 +74,7 @@ const DeliveryDashboardScreen = () => {
           (o: any) => o.order_status === 'ready' || o.order_status === 'out_for_delivery'
         );
         if (pickupOrders.length > prevPickupCount.current && prevPickupCount.current !== -1) {
-          playOrderAlert('🛵 NEW CAMPUS DELIVERY READY! 🛵', 'An order is ready for pickup at store. Check "Ready Pickup" tab.');
+          playOrderAlert('New delivery ready', 'An order is ready for pickup at store. Check "Ready Pickup" tab.');
           showToast('New Pickup Ready! Order waiting at store.', 'info');
         }
         prevPickupCount.current = pickupOrders.length;
@@ -75,7 +94,7 @@ const DeliveryDashboardScreen = () => {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await fetchOrders();
+    await Promise.all([fetchOrders(), fetchStats()]);
     setRefreshing(false);
   };
 
@@ -114,13 +133,24 @@ const DeliveryDashboardScreen = () => {
   const sortedByTime = (list: any[]) =>
     [...list].sort((a, b) => getDateObj(b.created_at).getTime() - getDateObj(a.created_at).getTime());
 
-  const newOrders = sortedByTime(orders.filter(o => o.order_status === 'ready' || o.order_status === 'out_for_delivery'));
-  const activeOrders = sortedByTime(orders.filter(o => o.order_status === 'picked_up'));
-  const allCompletedOrders = sortedByTime(orders.filter(o => ['delivered', 'completed'].includes(o.order_status)));
+  const myUid = (profile as any)?.uid;
+  const PAYOUT_PER_DELIVERY = Number(statsToday?.payoutPerDelivery ?? statsAll?.payoutPerDelivery ?? DEFAULT_PAYOUT);
+  // Waiting at stores: ready, or handed over by the store but not yet claimed by a rider
+  const newOrders = sortedByTime(orders.filter(o => o.order_status === 'ready' || (o.order_status === 'out_for_delivery' && !o.picked_up_by)));
+  // My trips: orders I picked up (older orders without a rider recorded still show to everyone)
+  const isMine = (o: any) => !o.picked_up_by || o.picked_up_by === myUid;
+  const activeOrders = sortedByTime(orders.filter(o =>
+    (o.order_status === 'picked_up' || (o.order_status === 'out_for_delivery' && o.picked_up_by)) && isMine(o)));
+  const allCompletedOrders = sortedByTime(orders.filter(o =>
+    ['delivered', 'completed'].includes(o.order_status) && (o.delivered_by === myUid || o.picked_up_by === myUid)));
 
-  const todayCompletedOrders = allCompletedOrders.filter(o => isToday(o.created_at));
-  const todayEarnings = todayCompletedOrders.length * PAYOUT_PER_DELIVERY;
-  const lifetimeEarnings = allCompletedOrders.length * PAYOUT_PER_DELIVERY;
+  const todayCompletedOrders = allCompletedOrders.filter(o => isToday(o.delivered_at || o.created_at));
+  const todayTrips = statsToday ? statsToday.trips : todayCompletedOrders.length;
+  const todayEarnings = statsToday ? statsToday.payout : todayTrips * PAYOUT_PER_DELIVERY;
+  const lifetimeTrips = statsAll ? statsAll.trips : allCompletedOrders.length;
+  const lifetimeEarnings = statsAll ? statsAll.payout : lifetimeTrips * PAYOUT_PER_DELIVERY;
+
+  const locationStatus = useRiderLocation(isOnDuty && activeOrders.length > 0);
 
   const displayCompletedOrders = completedFilter === 'today' ? todayCompletedOrders : allCompletedOrders;
 
@@ -190,7 +220,7 @@ const DeliveryDashboardScreen = () => {
                   await ordersApi.sendStatusNotification(oId, 'picked_up');
                 })
               );
-              showToast(`⚡ Batch Picked Up! ${ordersToPickUp.length} orders en route for ${blockName}.`, 'success');
+              showToast(`Picked up ${ordersToPickUp.length} orders for ${blockName}.`, 'success');
               fetchOrders();
             } catch {
               showToast('Batch Error: Some orders failed to update.', 'error');
@@ -235,8 +265,9 @@ const DeliveryDashboardScreen = () => {
       if (res.success) {
         setOtpPromptId(null);
         setOtpInput('');
-        showToast(`Delivery confirmed! ₹${PAYOUT_PER_DELIVERY} payout recorded.`, 'success');
+        showToast(`Delivery confirmed. ₹${PAYOUT_PER_DELIVERY} payout recorded.`, 'success');
         fetchOrders();
+        fetchStats();
       } else {
         Alert.alert('PIN Mismatch', res.error || 'Invalid 4-digit PIN. Please verify with the customer.');
       }
@@ -346,54 +377,61 @@ const DeliveryDashboardScreen = () => {
         <View style={styles.cardHeader}>
           <View style={{ flex: 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={styles.storeName}>🏪 {order.store_name || 'Campus Store'}</Text>
+              <Ionicons name="storefront" size={14} color={colors.deliveryAccent} />
+              <Text style={styles.storeName}>{order.store_name || 'Campus Store'}</Text>
             </View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
               <Text style={styles.orderIdText}>#{String(orderId).slice(-6).toUpperCase()}</Text>
               <View style={styles.blockBadge}>
-                <Text style={styles.blockBadgeText}>🏢 {extractBlockName(order)}</Text>
+                <Text style={styles.blockBadgeText}>{extractBlockName(order)}</Text>
               </View>
               {order.prep_time_mins ? (
                 <View style={styles.riderPrepBadge}>
-                  <Text style={styles.riderPrepBadgeText}>⏱️ {order.prep_time_mins}m Prep</Text>
+                  <Text style={styles.riderPrepBadgeText}>{order.prep_time_mins}m prep</Text>
                 </View>
               ) : null}
             </View>
           </View>
           <View style={{ alignItems: 'flex-end' }}>
             <View style={styles.payoutBadge}>
-              <Text style={styles.payoutBadgeText}>+₹{PAYOUT_PER_DELIVERY} PAYOUT</Text>
+              <Text style={styles.payoutBadgeText}>+₹{PAYOUT_PER_DELIVERY}</Text>
             </View>
-            <Text style={styles.timeText}>⏱️ {timeAgo}</Text>
+            <Text style={styles.timeText}>{timeAgo}</Text>
           </View>
         </View>
 
         {/* Deliver To Address Box */}
         <View style={styles.addressBox}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <Text style={styles.addressLabel}>DELIVER TO STUDENT:</Text>
+            <Text style={styles.addressLabel}>DELIVER TO</Text>
             {/* Maps Launch Button */}
             <TouchableOpacity
               style={styles.mapsBtn}
               onPress={() => openMapsNavigation(destinationAddress)}
             >
-              <Text style={styles.mapsBtnText}>🗺️ Open Maps</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <Ionicons name="navigate" size={12} color={colors.info} />
+                <Text style={styles.mapsBtnText}>Directions</Text>
+              </View>
             </TouchableOpacity>
           </View>
-          <Text style={styles.addressText}>📍 {destinationAddress}</Text>
+          <Text style={styles.addressText}>{destinationAddress}</Text>
 
           {/* Customer Name & Phone */}
           {(order.user_phone || order.user_name) && (
             <View style={styles.customerRow}>
               {order.user_name ? (
-                <Text style={styles.customerNameText}>👤 {order.user_name}</Text>
+                <Text style={styles.customerNameText}>{order.user_name}</Text>
               ) : null}
               {order.user_phone ? (
                 <TouchableOpacity
                   onPress={() => Linking.openURL(`tel:${order.user_phone}`)}
                   style={styles.phoneCallBadge}
                 >
-                  <Text style={styles.phoneCallBadgeText}>📞 {order.user_phone}</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                    <Ionicons name="call" size={12} color={colors.success} />
+                    <Text style={styles.phoneCallBadgeText}>{order.user_phone}</Text>
+                  </View>
                 </TouchableOpacity>
               ) : null}
             </View>
@@ -411,11 +449,11 @@ const DeliveryDashboardScreen = () => {
         {/* Order Items Summary */}
         <View style={styles.itemsSummary}>
           <Text style={styles.itemsTitle}>
-            PACKAGE ITEMS ({getItems(order.items).length}):
+            ITEMS ({getItems(order.items).length})
           </Text>
           {getItems(order.items).map((item: any, i: number) => (
             <Text key={i} style={styles.itemRowText}>
-              • {item.qty || item.quantity || 1}× {item.name || 'Item'}
+              {item.qty || item.quantity || 1} × {item.name || 'Item'}
             </Text>
           ))}
         </View>
@@ -432,7 +470,7 @@ const DeliveryDashboardScreen = () => {
                 }}
               >
                 <Ionicons name="bicycle" size={16} color="#FFF" style={{ marginRight: 6 }} />
-                <Text style={styles.btnText}>Pick Up Package</Text>
+                <Text style={styles.btnText}>Picked up</Text>
               </TouchableOpacity>
             )}
 
@@ -445,7 +483,7 @@ const DeliveryDashboardScreen = () => {
                 }}
               >
                 <Ionicons name="key" size={15} color="#FFF" style={{ marginRight: 6 }} />
-                <Text style={styles.btnText}>Enter Student PIN</Text>
+                <Text style={styles.btnText}>Enter delivery PIN</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -455,9 +493,9 @@ const DeliveryDashboardScreen = () => {
           <View style={styles.deliveredRow}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <Ionicons name="checkmark-circle" size={15} color={colors.success} />
-              <Text style={styles.deliveredText}>Delivered Successfully</Text>
+              <Text style={styles.deliveredText}>Delivered</Text>
             </View>
-            <Text style={styles.deliveredEarnText}>+₹{PAYOUT_PER_DELIVERY} Earned</Text>
+            <Text style={styles.deliveredEarnText}>+₹{PAYOUT_PER_DELIVERY} earned</Text>
           </View>
         )}
       </View>
@@ -471,10 +509,10 @@ const DeliveryDashboardScreen = () => {
         <View style={{ flex: 1, paddingRight: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
             <Ionicons name="bicycle" size={13} color={colors.deliveryAccent} />
-            <Text style={styles.topBarSubtitle}>Campus Delivery Partner</Text>
+            <Text style={styles.topBarSubtitle}>DELIVERY PARTNER</Text>
           </View>
           <Text style={styles.topBarTitle} numberOfLines={1}>
-            {(profile as any)?.name ? `Rider ${(profile as any).name}` : 'Rider Dashboard'}
+            {(profile as any)?.name || 'Rider'}
           </Text>
         </View>
 
@@ -484,27 +522,27 @@ const DeliveryDashboardScreen = () => {
             onPress={() => setIsOnDuty(!isOnDuty)}
             style={[
               styles.dutyToggle,
-              { backgroundColor: isOnDuty ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)' },
+              { backgroundColor: isOnDuty ? colors.successGlow : colors.errorGlow },
             ]}
           >
             <View
               style={[
                 styles.dutyDot,
-                { backgroundColor: isOnDuty ? '#86EFAC' : '#FCA5A5' },
+                { backgroundColor: isOnDuty ? colors.success : colors.errorText },
               ]}
             />
             <Text
               style={[
                 styles.dutyToggleText,
-                { color: isOnDuty ? '#86EFAC' : '#FCA5A5' },
+                { color: isOnDuty ? colors.success : colors.errorText },
               ]}
             >
               {isOnDuty ? 'ON DUTY' : 'OFF DUTY'}
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity onPress={logout} style={styles.logoutBtn}>
-            <Text style={{ fontSize: 16 }}>⚙️</Text>
+          <TouchableOpacity onPress={logout} style={styles.logoutBtn} accessibilityLabel="Log out">
+            <Ionicons name="log-out-outline" size={18} color={colors.textMuted} />
           </TouchableOpacity>
         </View>
       </View>
@@ -512,28 +550,28 @@ const DeliveryDashboardScreen = () => {
       {/* ── EARNINGS & METRICS BANNER ── */}
       <View style={styles.metricsRow}>
         <View style={[styles.metricCard, { borderLeftColor: colors.deliveryAccent, borderLeftWidth: 3 }]}>
-          <Text style={styles.metricLabel}>Today's Payout</Text>
+          <Text style={styles.metricLabel}>Today</Text>
           <Text style={[styles.metricValue, { color: colors.deliveryAccent }]}>₹{todayEarnings}</Text>
-          <Text style={styles.metricSub}>{todayCompletedOrders.length} trips completed</Text>
+          <Text style={styles.metricSub}>{todayTrips} trips</Text>
         </View>
 
         <View style={styles.metricCard}>
-          <Text style={styles.metricLabel}>Total Lifetime</Text>
+          <Text style={styles.metricLabel}>All time</Text>
           <Text style={styles.metricValue}>₹{lifetimeEarnings}</Text>
-          <Text style={styles.metricSub}>{allCompletedOrders.length} total trips</Text>
+          <Text style={styles.metricSub}>{lifetimeTrips} trips</Text>
         </View>
 
         <View style={styles.metricCard}>
-          <Text style={styles.metricLabel}>Active Trips</Text>
-          <Text style={[styles.metricValue, { color: activeOrders.length > 0 ? '#34D399' : colors.textMain }]}>
+          <Text style={styles.metricLabel}>On the way</Text>
+          <Text style={[styles.metricValue, { color: activeOrders.length > 0 ? colors.success : colors.textMain }]}>
             {activeOrders.length}
           </Text>
-          <Text style={styles.metricSub}>En route</Text>
+          <Text style={styles.metricSub}>{locationStatus === 'sharing' ? 'Sharing location' : locationStatus === 'denied' ? 'Location off' : 'Your trips'}</Text>
         </View>
 
         <View style={styles.metricCard}>
-          <Text style={styles.metricLabel}>To Pick Up</Text>
-          <Text style={[styles.metricValue, { color: newOrders.length > 0 ? '#F59E0B' : colors.textMain }]}>
+          <Text style={styles.metricLabel}>To pick up</Text>
+          <Text style={[styles.metricValue, { color: newOrders.length > 0 ? colors.primary : colors.textMain }]}>
             {newOrders.length}
           </Text>
           <Text style={styles.metricSub}>Ready at stores</Text>
@@ -570,12 +608,12 @@ const DeliveryDashboardScreen = () => {
           style={styles.searchInput}
           value={searchQuery}
           onChangeText={setSearchQuery}
-          placeholder="🔍 Search by store, block/room, student name or #ID..."
+          placeholder="Search store, block, student or order ID"
           placeholderTextColor={colors.textMuted}
         />
         {searchQuery.length > 0 && (
           <TouchableOpacity onPress={() => setSearchQuery('')} style={{ padding: 6 }}>
-            <Text style={{ color: colors.textMuted, fontWeight: '700' }}>✕</Text>
+            <Ionicons name="close-circle" size={18} color={colors.textMuted} />
           </TouchableOpacity>
         )}
       </View>
@@ -604,7 +642,10 @@ const DeliveryDashboardScreen = () => {
           </View>
 
           <TouchableOpacity onPress={exportToExcel} style={styles.exportChip}>
-            <Text style={styles.exportChipText}>📊 Export CSV</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Ionicons name="download-outline" size={13} color={colors.success} />
+              <Text style={styles.exportChipText}>Export CSV</Text>
+            </View>
           </TouchableOpacity>
         </View>
       )}
@@ -612,7 +653,7 @@ const DeliveryDashboardScreen = () => {
       {/* ── HOSTEL BLOCK BATCHING SELECTOR ── */}
       {availableBlocks.length > 1 && (activeTab === 'new' || activeTab === 'active') && (
         <View style={styles.blockFilterSection}>
-          <Text style={styles.blockFilterTitle}>🏢 BATCH BY HOSTEL BLOCK:</Text>
+          <Text style={styles.blockFilterTitle}>BATCH BY HOSTEL BLOCK</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexDirection: 'row', marginTop: 4 }}>
             <TouchableOpacity
               style={[styles.blockChip, selectedBlockFilter === 'All' && styles.blockChipActive]}
@@ -630,7 +671,7 @@ const DeliveryDashboardScreen = () => {
                 onPress={() => setSelectedBlockFilter(name)}
               >
                 <Text style={[styles.blockChipText, selectedBlockFilter === name && styles.blockChipTextActive]}>
-                  🏢 {name} ({count})
+                  {name} ({count})
                 </Text>
               </TouchableOpacity>
             ))}
@@ -647,7 +688,7 @@ const DeliveryDashboardScreen = () => {
                 <ActivityIndicator color="#0B132B" size="small" />
               ) : (
                 <Text style={styles.batchPickupBannerText}>
-                  ⚡ Pick Up All {filteredOrders.length} Packages for {selectedBlockFilter}
+                  Pick up all {filteredOrders.length} for {selectedBlockFilter}
                 </Text>
               )}
             </TouchableOpacity>
@@ -664,7 +705,7 @@ const DeliveryDashboardScreen = () => {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.deliveryAccent} />}
         ListEmptyComponent={
           <View style={styles.emptyState}>
-            <Text style={{ fontSize: 48, marginBottom: 8 }}>🛵</Text>
+            <Ionicons name="bicycle-outline" size={48} color={colors.textSubtle} style={{ marginBottom: 8 }} />
             <Text style={styles.emptyTitle}>
               {searchQuery ? 'No matching deliveries found' : 'No tasks in this category'}
             </Text>
@@ -738,6 +779,8 @@ const styles = StyleSheet.create({
 
   // Top Bar
   topBar: {
+    borderTopWidth: 3,
+    borderTopColor: colors.deliveryAccent,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
