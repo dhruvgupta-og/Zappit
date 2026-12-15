@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { getPrisma } from '../db';
 import { AuthUser } from '../auth';
-import { resolveRange, storeMetrics, riderMetrics } from '../metrics';
+import { resolveRange, storeMetrics, riderMetrics, resolveStatementSpan, storeStatement } from '../metrics';
 
 type Bindings = { DB: D1Database };
 
@@ -48,6 +48,31 @@ stats.get('/store', async (c) => {
     const orders = await prisma.order.findMany({ where: { storeId }, select: ORDER_METRIC_FIELDS });
     const range = resolveRange(c.req.query('range'));
     return c.json({ success: true, ...storeMetrics(orders, range) });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+// GET /api/stats/store/statement?from=YYYY-MM-DD&to=YYYY-MM-DD  (IST days, max 62)
+// Store owners: their own store. Admins: ?storeId=
+stats.get('/store/statement', async (c) => {
+  try {
+    const user = c.get('user');
+    if (!['store_owner', 'admin'].includes(user.role)) return c.json({ success: false, error: 'Forbidden' }, 403);
+    const storeId = user.role === 'admin' ? c.req.query('storeId') : user.staff_store_id;
+    if (!storeId || storeId === 'UNASSIGNED_STORE') return c.json({ success: false, error: 'No store assigned' }, 400);
+    const span = resolveStatementSpan(c.req.query('from'), c.req.query('to'));
+    if (!span) return c.json({ success: false, error: 'Use from/to as YYYY-MM-DD, at most 62 days apart' }, 400);
+
+    const prisma = getPrisma(c.env.DB);
+    const [store, orders] = await Promise.all([
+      prisma.store.findUnique({ where: { id: storeId }, select: { id: true, name: true } }),
+      prisma.order.findMany({
+        where: { storeId, createdAt: { gte: span.start, lt: span.end } },
+        select: ORDER_METRIC_FIELDS,
+      }),
+    ]);
+    return c.json({ success: true, store: store ? { id: store.id, name: store.name } : { id: storeId, name: '' }, ...storeStatement(orders, span) });
   } catch (err: any) {
     return c.json({ success: false, error: err.message }, 500);
   }

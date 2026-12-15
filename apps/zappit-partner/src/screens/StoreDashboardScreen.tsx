@@ -15,6 +15,7 @@ import { Order, MenuItem } from '../types';
 import { playOrderAlert, startKitchenAlarm, stopKitchenAlarm } from '../utils/notifications';
 import { showToast } from '../store/toastStore';
 import { StatusPill } from '../components/ui/kit';
+import StoreStatement from '../components/StoreStatement';
 
 // ── Constants ──
 const CATEGORIES = ['Snacks', 'Beverages', 'Main Course', 'Desserts', 'Combos', 'Other'];
@@ -58,6 +59,7 @@ const StoreDashboardScreen = () => {
   const [prepModalOrder, setPrepModalOrder] = useState<any | null>(null);
   const [menuCategoryFilter, setMenuCategoryFilter] = useState('All');
   const [menuSearch, setMenuSearch] = useState('');
+  const [showStatement, setShowStatement] = useState(false);
   const [timeFilter, setTimeFilter] = useState<'today' | 'week' | 'month' | 'all'>('today');
 
   const prevOrderCount = useRef(-1);
@@ -813,6 +815,10 @@ const StoreDashboardScreen = () => {
             ))}
           </View>
 
+          <TouchableOpacity onPress={() => setShowStatement(true)} style={[styles.secondaryBtn, { backgroundColor: colors.successGlow, borderColor: 'rgba(52,211,153,0.4)' }]}>
+            <Ionicons name="document-text-outline" size={18} color={colors.storeAccent} />
+            <Text style={[styles.secondaryBtnText, { color: colors.storeAccent, fontWeight: '700' }]}>Payout statement</Text>
+          </TouchableOpacity>
           <TouchableOpacity onPress={exportToExcel} style={styles.secondaryBtn}>
             <Ionicons name="download-outline" size={18} color={colors.textMain} />
             <Text style={styles.secondaryBtnText}>Export orders (Excel)</Text>
@@ -826,6 +832,8 @@ const StoreDashboardScreen = () => {
           </TouchableOpacity>
         </ScrollView>
       )}
+
+      <StoreStatement visible={showStatement} onClose={() => setShowStatement(false)} />
 
       {/* ── BOTTOM NAV ── */}
       <View style={styles.bottomNav}>
