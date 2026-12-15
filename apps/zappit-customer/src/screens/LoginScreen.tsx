@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, TouchableOpacity, StyleSheet, ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Image, Linking } from 'react-native';
+import { View, TouchableOpacity, StyleSheet, ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Linking } from 'react-native';
 import { Text } from '../components/ui/Text';
 import { TextInput } from '../components/ui/TextInput';
 import { Ionicons } from '@expo/vector-icons';
@@ -41,6 +41,7 @@ const LoginScreen = ({ navigation }: any) => {
   const [showConfirmPass, setShowConfirmPass] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [showEmail, setShowEmail] = useState(false);
 
 
 
@@ -132,6 +133,11 @@ const LoginScreen = ({ navigation }: any) => {
     }
   };
 
+  const submitEmail = () => {
+    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
+    tab === 'login' ? handleEmailLogin() : handleEmailRegister();
+  };
+
   return (
     <KeyboardAvoidingView
       style={styles.container}
@@ -142,201 +148,146 @@ const LoginScreen = ({ navigation }: any) => {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {/* Logo */}
-        <View style={styles.logoContainer}>
-          <View style={styles.logoBadge}>
-            <Ionicons name="flash" size={22} color={colors.primary} style={{ marginRight: 6 }} />
-            <Text style={styles.logoText}>Zappit</Text>
-          </View>
-          <Text style={styles.title}>Welcome to Zappit</Text>
-          <Text style={styles.subtitle}>The fastest campus delivery app.</Text>
+        {/* Hero */}
+        <View style={styles.logoTile}>
+          <Ionicons name="flash" size={40} color={colors.onPrimary} />
         </View>
+        <Text style={styles.headline}>Food. Fast.{'\n'}On campus.</Text>
+        <Text style={styles.subtitle}>
+          Order from your campus canteens and get it at your hostel in 10–15 minutes.
+        </Text>
 
-        {/* Card */}
-        <View style={styles.card}>
-          {/* Tab Switcher */}
-          <View style={styles.tabContainer}>
-            {(['login', 'register'] as const).map((key) => (
-              <TouchableOpacity
-                key={key}
-                style={[styles.tab, tab === key && styles.tabActive]}
-                onPress={() => { setTab(key); setError(''); }}
-                activeOpacity={0.7}
-              >
-                <Text style={[styles.tabText, tab === key && styles.tabTextActive]}>
-                  {key === 'login' ? 'Sign In' : 'Create Account'}
-                </Text>
-              </TouchableOpacity>
-            ))}
+        <View style={{ flex: 1, minHeight: 32 }} />
+
+        {/* Error */}
+        {error ? (
+          <View style={styles.errorBox}>
+            <Ionicons name="alert-circle" size={16} color={colors.errorText} />
+            <Text style={styles.errorText}>{error}</Text>
           </View>
+        ) : null}
 
-          {/* Error */}
-          {error ? (
-            <View style={[styles.errorBox, { flexDirection: 'row', alignItems: 'center' }]}>
-              <Ionicons name="alert-circle" size={16} color="#FCA5A5" style={{ marginRight: 6 }} />
-              <Text style={[styles.errorText, { flex: 1 }]}>{error}</Text>
-            </View>
-          ) : null}
-
-          {/* Email */}
-          <Text style={styles.label}>Email Address</Text>
-          <View style={styles.inputWrapper}>
-            <Ionicons name="mail-outline" size={18} color={colors.textMuted} style={{ marginRight: 8 }} />
-            <TextInput
-              style={styles.input}
-              value={email}
-              onChangeText={setEmail}
-              placeholder="Dhruv@gmail.com"
-              placeholderTextColor={colors.textMuted}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-          </View>
-
-          {/* Password */}
-          <Text style={[styles.label, { marginTop: spacing.md }]}>Password</Text>
-          <View style={styles.inputWrapper}>
-            <Ionicons name="lock-closed-outline" size={18} color={colors.textMuted} style={{ marginRight: 8 }} />
-            <TextInput
-              style={styles.input}
-              value={password}
-              onChangeText={setPassword}
-              placeholder="••••••••"
-              placeholderTextColor={colors.textMuted}
-              secureTextEntry={!showPass}
-            />
-            <TouchableOpacity
-              onPress={() => {
-                try { Haptics.selectionAsync(); } catch {}
-                setShowPass(!showPass);
-              }}
-              style={styles.eyeBtn}
-            >
-              <Ionicons name={showPass ? "eye-off-outline" : "eye-outline"} size={20} color={colors.textMuted} />
-            </TouchableOpacity>
-          </View>
-
-          {/* Confirm Password (register) */}
-          {tab === 'register' && (
+        {/* Google (primary) */}
+        <TouchableOpacity
+          style={[styles.googleBtn, loading && { opacity: 0.7 }]}
+          onPress={() => {
+            try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
+            handleGoogleLogin();
+          }}
+          disabled={loading}
+          activeOpacity={0.85}
+        >
+          {loading && !showEmail ? (
+            <ActivityIndicator color={colors.onPrimary} size="small" />
+          ) : (
             <>
-              <Text style={[styles.label, { marginTop: spacing.md }]}>Confirm Password</Text>
+              <Ionicons name="logo-google" size={20} color="#4285F4" />
+              <Text style={styles.googleBtnText}>Continue with Google</Text>
+            </>
+          )}
+        </TouchableOpacity>
+
+        {/* Email (secondary, expands) */}
+        {!showEmail ? (
+          <TouchableOpacity
+            style={styles.emailToggle}
+            onPress={() => { setShowEmail(true); setError(''); }}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="mail-outline" size={18} color={colors.textMain} />
+            <Text style={styles.emailToggleText}>Continue with email</Text>
+          </TouchableOpacity>
+        ) : (
+          <View style={styles.emailCard}>
+            <View style={styles.tabContainer}>
+              {(['login', 'register'] as const).map((key) => (
+                <TouchableOpacity
+                  key={key}
+                  style={[styles.tab, tab === key && styles.tabActive]}
+                  onPress={() => { setTab(key); setError(''); }}
+                  activeOpacity={0.7}
+                >
+                  <Text style={[styles.tabText, tab === key && styles.tabTextActive]}>
+                    {key === 'login' ? 'Sign in' : 'Create account'}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <View style={styles.inputWrapper}>
+              <Ionicons name="mail-outline" size={18} color={colors.textMuted} style={{ marginRight: 10 }} />
+              <TextInput
+                style={styles.input}
+                value={email}
+                onChangeText={setEmail}
+                placeholder="Email address"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </View>
+
+            <View style={styles.inputWrapper}>
+              <Ionicons name="lock-closed-outline" size={18} color={colors.textMuted} style={{ marginRight: 10 }} />
+              <TextInput
+                style={styles.input}
+                value={password}
+                onChangeText={setPassword}
+                placeholder="Password"
+                secureTextEntry={!showPass}
+                onSubmitEditing={tab === 'login' ? submitEmail : undefined}
+              />
+              <TouchableOpacity onPress={() => setShowPass(!showPass)} style={styles.eyeBtn} accessibilityLabel={showPass ? 'Hide password' : 'Show password'}>
+                <Ionicons name={showPass ? 'eye-off-outline' : 'eye-outline'} size={20} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            {tab === 'register' && (
               <View style={styles.inputWrapper}>
-                <Ionicons name="lock-closed-outline" size={18} color={colors.textMuted} style={{ marginRight: 8 }} />
+                <Ionicons name="lock-closed-outline" size={18} color={colors.textMuted} style={{ marginRight: 10 }} />
                 <TextInput
                   style={styles.input}
                   value={confirmPassword}
                   onChangeText={setConfirmPassword}
-                  placeholder="••••••••"
-                  placeholderTextColor={colors.textMuted}
+                  placeholder="Confirm password"
                   secureTextEntry={!showConfirmPass}
+                  onSubmitEditing={submitEmail}
                 />
-                <TouchableOpacity
-                  onPress={() => {
-                    try { Haptics.selectionAsync(); } catch {}
-                    setShowConfirmPass(!showConfirmPass);
-                  }}
-                  style={styles.eyeBtn}
-                >
-                  <Ionicons name={showConfirmPass ? "eye-off-outline" : "eye-outline"} size={20} color={colors.textMuted} />
+                <TouchableOpacity onPress={() => setShowConfirmPass(!showConfirmPass)} style={styles.eyeBtn} accessibilityLabel={showConfirmPass ? 'Hide password' : 'Show password'}>
+                  <Ionicons name={showConfirmPass ? 'eye-off-outline' : 'eye-outline'} size={20} color={colors.textMuted} />
                 </TouchableOpacity>
               </View>
-            </>
-          )}
-
-          {/* Submit */}
-          <TouchableOpacity
-            style={[styles.primaryBtn, loading && { opacity: 0.7 }]}
-            onPress={() => {
-              try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
-              tab === 'login' ? handleEmailLogin() : handleEmailRegister();
-            }}
-            disabled={loading}
-            activeOpacity={0.8}
-          >
-            {loading ? (
-              <ActivityIndicator color="#fff" size="small" />
-            ) : (
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                <Text style={styles.primaryBtnText}>
-                  {tab === 'login' ? 'Sign In' : 'Create Account'}
-                </Text>
-                <Ionicons name="arrow-forward" size={16} color="#FFF" />
-              </View>
             )}
-          </TouchableOpacity>
-
-          {/* Divider */}
-          <View style={styles.divider}>
-            <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>OR</Text>
-            <View style={styles.dividerLine} />
-          </View>
-
-          {/* Google */}
-          <TouchableOpacity
-            style={styles.googleBtn}
-            onPress={() => {
-              try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
-              handleGoogleLogin();
-            }}
-            disabled={loading}
-            activeOpacity={0.8}
-          >
-            <Image
-              source={{ uri: 'https://cdn-icons-png.flaticon.com/512/2991/2991148.png' }}
-              style={{ width: 20, height: 20 }}
-            />
-            <Text style={styles.googleBtnText}>
-              {loading ? 'Connecting...' : 'Sign in with Google'}
-            </Text>
-          </TouchableOpacity>
-
-          {/* Agreement text with direct links to zappit.shop policies */}
-          <Text style={styles.terms}>
-            By continuing, you agree to Zappit's{' '}
-            <Text
-              style={styles.termsLink}
-              onPress={() => WebBrowser.openBrowserAsync('https://zappit.shop/terms')}
-            >
-              Terms of Service
-            </Text>
-            {' '}and{' '}
-            <Text
-              style={styles.termsLink}
-              onPress={() => WebBrowser.openBrowserAsync('https://zappit.shop/privacy')}
-            >
-              Privacy Policy
-            </Text>
-            .
-          </Text>
-
-          {/* Quick links from zappit.shop */}
-          <View style={styles.legalLinksRow}>
-            <TouchableOpacity
-              onPress={() => WebBrowser.openBrowserAsync('https://zappit.shop')}
-              activeOpacity={0.7}
-              style={styles.legalLinkItem}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <Ionicons name="globe-outline" size={13} color={colors.primary} />
-                <Text style={styles.legalLinkText}>zappit.shop</Text>
-              </View>
-            </TouchableOpacity>
-
-            <Text style={styles.legalDot}>•</Text>
 
             <TouchableOpacity
-              onPress={() => Linking.openURL('mailto:zappt.shop@gmail.com')}
-              activeOpacity={0.7}
-              style={styles.legalLinkItem}
+              style={[styles.primaryBtn, loading && { opacity: 0.7 }]}
+              onPress={submitEmail}
+              disabled={loading}
+              activeOpacity={0.85}
             >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <Ionicons name="chatbubble-outline" size={13} color={colors.primary} />
-                <Text style={styles.legalLinkText}>Support</Text>
-              </View>
+              {loading ? (
+                <ActivityIndicator color={colors.onPrimary} size="small" />
+              ) : (
+                <Text style={styles.primaryBtnText}>{tab === 'login' ? 'Sign in' : 'Create account'}</Text>
+              )}
             </TouchableOpacity>
           </View>
+        )}
+
+        <Text style={styles.terms}>
+          By continuing you agree to our{' '}
+          <Text style={styles.termsLink} onPress={() => WebBrowser.openBrowserAsync('https://zappit.shop/terms')}>Terms</Text>
+          {' '}and{' '}
+          <Text style={styles.termsLink} onPress={() => WebBrowser.openBrowserAsync('https://zappit.shop/privacy')}>Privacy policy</Text>.
+        </Text>
+        <View style={styles.legalLinksRow}>
+          <TouchableOpacity onPress={() => WebBrowser.openBrowserAsync('https://zappit.shop')}>
+            <Text style={styles.legalLinkText}>zappit.shop</Text>
+          </TouchableOpacity>
+          <Text style={styles.legalDot}>·</Text>
+          <TouchableOpacity onPress={() => Linking.openURL('mailto:zappt.shop@gmail.com')}>
+            <Text style={styles.legalLinkText}>Support</Text>
+          </TouchableOpacity>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -345,122 +296,57 @@ const LoginScreen = ({ navigation }: any) => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bgColor },
-  scrollContent: {
-    flexGrow: 1, justifyContent: 'center', padding: spacing.xxl,
-  },
-  logoContainer: { alignItems: 'center', marginBottom: spacing.xxxl },
-  logoBadge: {
-    flexDirection: 'row', alignItems: 'center',
-    backgroundColor: colors.primaryDark, paddingHorizontal: 22, paddingVertical: 14,
-    borderRadius: 24, marginBottom: 18,
-    shadowColor: colors.primary, shadowOffset: { width: 0, height: 12 }, shadowOpacity: 0.35, shadowRadius: 25,
-    elevation: 10,
-  },
-  logoIcon: { fontSize: 22, marginRight: 6 },
-  logoText: { fontSize: 28, color: '#fff', fontWeight: '900', letterSpacing: -1 },
-  title: { ...typography.h1, color: colors.textMain, marginBottom: 6 },
-  subtitle: { ...typography.body, color: colors.textMuted, textAlign: 'center' },
+  scrollContent: { flexGrow: 1, paddingHorizontal: 24, paddingTop: 72, paddingBottom: 32 },
 
-  card: {
-    backgroundColor: colors.cardBg, borderRadius: radius.lg,
-    padding: spacing.xxl, borderWidth: 1, borderColor: colors.borderColor,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 6, elevation: 8,
+  logoTile: {
+    width: 72, height: 72, borderRadius: 22, backgroundColor: colors.primary,
+    alignItems: 'center', justifyContent: 'center', marginBottom: 28,
   },
-
-  tabContainer: {
-    flexDirection: 'row', backgroundColor: colors.bgColor,
-    borderRadius: radius.md, padding: 4, marginBottom: spacing.xxl,
-    borderWidth: 1, borderColor: colors.borderColor,
-  },
-  tab: { flex: 1, paddingVertical: 10, alignItems: 'center', borderRadius: 10 },
-  tabActive: {
-    backgroundColor: colors.primaryDark,
-    shadowColor: colors.primary, shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.3, shadowRadius: 8,
-  },
-  tabText: { ...typography.buttonSmall, color: colors.textMuted },
-  tabTextActive: { color: '#fff' },
+  headline: { fontSize: 40, lineHeight: 44, fontWeight: '800', color: colors.textMain, letterSpacing: -1 },
+  subtitle: { fontSize: 16, lineHeight: 22, color: colors.textMuted, marginTop: 10 },
 
   errorBox: {
-    backgroundColor: colors.errorGlow, borderWidth: 1, borderColor: 'rgba(239,68,68,0.3)',
-    borderRadius: 10, padding: spacing.md, marginBottom: spacing.lg,
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: colors.errorGlow, borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.md,
   },
-  errorText: { color: colors.errorText, fontSize: 14, fontWeight: '500' },
-
-  label: {
-    ...typography.label, color: colors.textMuted, marginBottom: 6,
-  },
-
-  inputWrapper: {
-    flexDirection: 'row', alignItems: 'center',
-    backgroundColor: 'rgba(255,255,255,0.04)', borderRadius: radius.md,
-    borderWidth: 1.5, borderColor: colors.borderColor,
-    paddingHorizontal: spacing.md,
-  },
-  inputIcon: { fontSize: 16, marginRight: spacing.sm },
-  input: {
-    flex: 1, paddingVertical: 13, fontSize: 16, color: colors.textMain,
-  },
-  eyeBtn: { padding: spacing.xs },
-
-  primaryBtn: {
-    backgroundColor: colors.primaryDark, borderRadius: 14,
-    paddingVertical: 14, alignItems: 'center', marginTop: spacing.lg,
-    shadowColor: colors.primary, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 14,
-    elevation: 6,
-  },
-  primaryBtnText: { ...typography.button, color: '#fff' },
-
-  divider: {
-    flexDirection: 'row', alignItems: 'center', marginVertical: spacing.xl,
-  },
-  dividerLine: { flex: 1, height: 1, backgroundColor: colors.borderColor },
-  dividerText: { color: colors.textMuted, fontSize: 12, fontWeight: '600', marginHorizontal: spacing.md },
+  errorText: { flex: 1, color: colors.errorText, fontSize: 13, fontWeight: '500' },
 
   googleBtn: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    backgroundColor: '#fff', borderRadius: radius.md,
-    paddingVertical: 13, gap: 12,
-    borderWidth: 1.5, borderColor: '#E5E7EB',
-    shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.15, shadowRadius: 8,
-    elevation: 3,
+    height: 56, borderRadius: 16, backgroundColor: '#FFFFFF',
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
   },
-  googleBtnText: { color: '#374151', fontWeight: '700', fontSize: 15 },
+  googleBtnText: { color: colors.onPrimary, fontSize: 16, fontWeight: '700' },
+  emailToggle: {
+    height: 52, borderRadius: 16, marginTop: 12, borderWidth: 1, borderColor: colors.borderStrong,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+  },
+  emailToggleText: { color: colors.textMain, fontSize: 15, fontWeight: '600' },
 
-  terms: {
-    marginTop: spacing.xl, fontSize: 11, color: colors.textMuted,
-    textAlign: 'center', lineHeight: 18,
+  emailCard: {
+    marginTop: 12, backgroundColor: colors.cardBg, borderRadius: radius.lg,
+    borderWidth: 1, borderColor: colors.borderColor, padding: spacing.lg, gap: 12,
   },
-  termsLink: {
-    color: colors.primary,
-    fontWeight: '600',
-    textDecorationLine: 'underline',
+  tabContainer: { flexDirection: 'row', backgroundColor: colors.raised, borderRadius: radius.md, padding: 4 },
+  tab: { flex: 1, paddingVertical: 9, alignItems: 'center', borderRadius: 9 },
+  tabActive: { backgroundColor: colors.bgColor },
+  tabText: { fontSize: 14, fontWeight: '600', color: colors.textSubtle },
+  tabTextActive: { color: colors.textMain },
+  inputWrapper: {
+    height: 52, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14,
+    backgroundColor: colors.raised, borderRadius: 14, borderWidth: 1, borderColor: colors.borderColor,
   },
-  legalLinksRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-    marginTop: spacing.md,
-    paddingTop: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.06)',
+  input: { flex: 1, color: colors.textMain, fontSize: 15 },
+  eyeBtn: { padding: 6 },
+  primaryBtn: {
+    height: 52, borderRadius: 14, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center',
   },
-  legalLinkItem: {
-    paddingVertical: 4,
-    paddingHorizontal: 6,
-  },
-  legalLinkText: {
-    fontSize: 11,
-    color: colors.textMuted,
-    fontWeight: '600',
-  },
-  legalDot: {
-    color: colors.textMuted,
-    fontSize: 10,
-    opacity: 0.4,
-  },
+  primaryBtnText: { color: colors.onPrimary, fontSize: 16, fontWeight: '800' },
+
+  terms: { fontSize: 12, lineHeight: 18, color: colors.textSubtle, textAlign: 'center', marginTop: 20 },
+  termsLink: { color: colors.primary },
+  legalLinksRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, marginTop: 10 },
+  legalLinkText: { fontSize: 12, color: colors.textMuted, fontWeight: '600' },
+  legalDot: { color: colors.textSubtle },
 });
 
 export default LoginScreen;
-
-
