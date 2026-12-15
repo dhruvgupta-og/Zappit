@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl,
-  ActivityIndicator, Alert, TextInput, Modal, Switch, FlatList,
-} from 'react-native';
+import { View, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, ActivityIndicator, Alert, Modal, Switch, FlatList } from 'react-native';
+import { Text } from '../components/ui/Text';
+import { TextInput } from '../components/ui/TextInput';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthStore } from '../store/authStore';
 import { adminApi } from '../api/admin';

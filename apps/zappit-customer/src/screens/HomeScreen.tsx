@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet, FlatList, Image,
-  ActivityIndicator, RefreshControl, ScrollView, Dimensions, Animated,
-} from 'react-native';
+import { View, TouchableOpacity, StyleSheet, FlatList, Image, ActivityIndicator, RefreshControl, ScrollView, Dimensions, Animated } from 'react-native';
+import { Text } from '../components/ui/Text';
+import { TextInput } from '../components/ui/TextInput';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';

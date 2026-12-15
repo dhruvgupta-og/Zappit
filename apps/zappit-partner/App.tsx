@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, Image, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, Image, ActivityIndicator, StyleSheet } from 'react-native';
+import { useFonts, Outfit_400Regular, Outfit_500Medium, Outfit_600SemiBold, Outfit_700Bold, Outfit_800ExtraBold } from '@expo-google-fonts/outfit';
+import { Text } from './src/components/ui/Text';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AppNavigator from './src/navigation/AppNavigator';
 import { Toast } from './src/components/Toast';
@@ -9,6 +11,10 @@ import { colors } from './src/theme/colors';
 export default function App() {
   const [updateState, setUpdateState] = useState<{ isUpdating: boolean; text?: string }>({
     isUpdating: false,
+  });
+  // If a font fails to load, Text falls back to the system font, so never block on an error
+  const [fontsLoaded, fontError] = useFonts({
+    Outfit_400Regular, Outfit_500Medium, Outfit_600SemiBold, Outfit_700Bold, Outfit_800ExtraBold,
   });
 
   useEffect(() => {
@@ -29,6 +35,10 @@ export default function App() {
         </Text>
       </View>
     );
+  }
+
+  if (!fontsLoaded && !fontError) {
+    return <View style={{ flex: 1, backgroundColor: colors.bgColor }} />;
   }
 
   return (
