@@ -12,52 +12,61 @@ import { colors } from '../theme/colors';
 import { typography, spacing, radius } from '../theme/typography';
 import { Order } from '../types';
 import { showToast } from '../store/toastStore';
+import { RiderInfo } from '../api/orders';
+import RiderMap from '../components/RiderMap';
+import { StatusPill, IconButton, PrimaryButton, VegMark, EmptyState } from '../components/ui/kit';
 
 // ── Status steps matching the backend exactly ──────────────────────────────
 const STATUS_STEPS = [
   {
     key: 'confirmed',
-    label: 'Order Confirmed',
+    label: 'Order confirmed',
     icon: 'checkmark-circle' as keyof typeof Ionicons.glyphMap,
     desc: 'Your payment was received. Store has been notified.',
     color: '#10B981',
   },
   {
     key: 'preparing',
-    label: 'Preparing Your Food',
+    label: 'Preparing your food',
     icon: 'restaurant' as keyof typeof Ionicons.glyphMap,
     desc: 'The store is cooking your order right now.',
     color: '#F59E0B',
   },
   {
     key: 'ready',
-    label: 'Ready for Pickup',
+    label: 'Ready for pickup',
     icon: 'cube' as keyof typeof Ionicons.glyphMap,
     desc: 'Your order is packed and ready. Waiting for delivery partner.',
     color: '#3B82F6',
   },
   {
     key: 'out_for_delivery',
-    label: 'On the Way',
+    label: 'On the way',
     icon: 'bicycle' as keyof typeof Ionicons.glyphMap,
-    desc: 'Delivery partner is heading to you! Keep your OTP ready.',
+    desc: 'Your rider is heading to you. Keep your PIN ready.',
     color: '#8B5CF6',
   },
   {
     key: 'picked_up',
-    label: 'Picked Up',
+    label: 'Picked up',
     icon: 'bicycle' as keyof typeof Ionicons.glyphMap,
     desc: 'Delivery partner has picked up your order.',
     color: '#8B5CF6',
   },
   {
     key: 'delivered',
-    label: 'Delivered!',
+    label: 'Delivered',
     icon: 'checkmark-done-circle' as keyof typeof Ionicons.glyphMap,
     desc: 'Enjoy your meal! Thanks for ordering with Zappit.',
     color: '#10B981',
   },
 ];
+
+// Typical campus ride from store to hostel, used for the arrival countdown
+const RIDE_MINS = 8;
+const RATING_WORDS = ['', 'Terrible', 'Bad', 'Okay', 'Good', 'Loved it'];
+const GOOD_TAGS = ['Tasty', 'Hot and fresh', 'Fast delivery', 'Good packaging', 'Good portion'];
+const BAD_TAGS = ['Cold food', 'Late delivery', 'Missing item', 'Poor packaging', 'Small portion'];
 
 const statusIndex = (status: string) => {
   const idx = STATUS_STEPS.findIndex(s => s.key === status);
@@ -84,6 +93,8 @@ const OrderTrackerScreen = () => {
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [isSubmittingRating, setIsSubmittingRating] = useState<boolean>(false);
   const [hasRatedLocally, setHasRatedLocally] = useState<boolean>(false);
+  const [rider, setRider] = useState<RiderInfo | null>(null);
+  const [now, setNow] = useState(Date.now());
 
   const reorderItems = useCartStore((s) => s.reorderItems);
   const getCartStoreId = useCartStore((s) => s.getCartStoreId);
@@ -122,7 +133,7 @@ const OrderTrackerScreen = () => {
     const isOrderCancelled = (order as any)?.order_status === 'cancelled' || order?.status === 'cancelled';
     const isOrderDelivered = (order as any)?.order_status === 'delivered' || order?.status === 'delivered';
     if (isOrderCancelled) return { time: 'Cancelled', desc: 'Order was cancelled', progress: 0 };
-    if (isOrderDelivered) return { time: 'Delivered', desc: 'Arrived at your room! Enjoy 🎉', progress: 1 };
+    if (isOrderDelivered) return { time: 'Delivered', desc: 'Arrived at your room. Enjoy!', progress: 1 };
 
     const status = (order as any)?.order_status || order?.status || 'confirmed';
     const prepMins = (order as any)?.prep_time_mins;
@@ -134,7 +145,7 @@ const OrderTrackerScreen = () => {
     if (status === 'confirmed') {
       return {
         time: '~15-20 mins',
-        desc: `Order received! Kitchen notified${queueDesc} ⚡`,
+        desc: `Order received. Kitchen notified${queueDesc}`,
         progress: 0.2,
       };
     }
@@ -152,13 +163,13 @@ const OrderTrackerScreen = () => {
 
         return {
           time: `~${minsRemaining} mins`,
-          desc: `Chef set ${prepMins}m prep time • Ready by ${readyTimeStr}${queueDesc} 👨‍🍳`,
+          desc: `Chef set ${prepMins}m prep time • Ready by ${readyTimeStr}${queueDesc}`,
           progress: prepProgress,
         };
       }
       return {
         time: '~12-15 mins',
-        desc: `Chef is preparing your food fresh${queueDesc} 👨‍🍳`,
+        desc: `Chef is preparing your food fresh${queueDesc}`,
         progress: 0.5,
       };
     }
@@ -166,7 +177,7 @@ const OrderTrackerScreen = () => {
     if (status === 'ready') {
       return {
         time: '~5-8 mins',
-        desc: 'Packed & ready! Waiting for rider pickup 📦',
+        desc: 'Packed and ready. Waiting for rider pickup',
         progress: 0.75,
       };
     }
@@ -174,7 +185,7 @@ const OrderTrackerScreen = () => {
     if (status === 'picked_up' || status === 'out_for_delivery') {
       return {
         time: '~3-5 mins',
-        desc: 'Rider picked up package & is heading to your block! 🛵',
+        desc: 'Rider picked up your order and is heading to your block',
         progress: 0.90,
       };
     }
@@ -282,11 +293,30 @@ const OrderTrackerScreen = () => {
     return () => clearInterval(interval);
   }, [primaryOrderId]);
 
+  // ── Live rider: poll name/phone/location while the order is on the way ──
+  const liveStatus = order?.order_status || order?.status || '';
+  const onTheWay = liveStatus === 'out_for_delivery' || liveStatus === 'picked_up';
+  useEffect(() => {
+    if (!onTheWay || !primaryOrderId) { setRider(null); return; }
+    let alive = true;
+    const load = () => ordersApi.getRider(String(primaryOrderId)).then((r) => { if (alive) setRider(r); }).catch(() => {});
+    load();
+    const iv = setInterval(load, 10000);
+    return () => { alive = false; clearInterval(iv); };
+  }, [onTheWay, primaryOrderId]);
+
+  // 1-second tick drives the arrival countdown
+  useEffect(() => {
+    if (!onTheWay) return;
+    const iv = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(iv);
+  }, [onTheWay]);
+
   if (loading) {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.centered}>
-          <Text style={{ fontSize: 32 }}>⚡</Text>
+          <ActivityIndicator color={colors.primary} size="large" />
           <Text style={{ color: colors.textMuted, marginTop: 12, fontSize: 15 }}>Loading your order...</Text>
         </View>
       </SafeAreaView>
@@ -296,16 +326,13 @@ const OrderTrackerScreen = () => {
   if (!order) {
     return (
       <SafeAreaView style={styles.container}>
-        <View style={styles.centered}>
-          <Text style={{ fontSize: 40, marginBottom: 12 }}>😕</Text>
-          <Text style={{ color: colors.textMuted, fontSize: 15 }}>Order not found</Text>
-          <TouchableOpacity
-            onPress={() => navigation.navigate('Main', { screen: 'Home' })}
-            style={[styles.btn, { marginTop: 20, backgroundColor: colors.primary }]}
-          >
-            <Text style={{ color: '#0B132B', fontWeight: '800' }}>Back to Home</Text>
-          </TouchableOpacity>
-        </View>
+        <EmptyState
+          icon="receipt-outline"
+          title="Order not found"
+          text="We couldn't find this order on your account."
+          action="Back to home"
+          onAction={() => navigation.navigate('Main', { screen: 'Home' })}
+        />
       </SafeAreaView>
     );
   }
@@ -319,188 +346,170 @@ const OrderTrackerScreen = () => {
   const showOtp = !!otp && !isDelivered && !isCancelled;
 
   const orderId = (order as any).id || (order as any)._id || '';
+  const eta = getEtaInfo();
+
+  // Arrival countdown: campus rides take about RIDE_MINS from pickup
+  const pickedAt = rider?.picked_up_at || (order as any).picked_up_at;
+  const arriveAt = pickedAt ? new Date(pickedAt).getTime() + RIDE_MINS * 60000 : null;
+  const remainingMs = arriveAt ? arriveAt - now : null;
+  const countdown = remainingMs == null
+    ? null
+    : remainingMs <= 0
+      ? 'Any moment'
+      : `${Math.floor(remainingMs / 60000)}:${String(Math.floor((remainingMs % 60000) / 1000)).padStart(2, '0')}`;
+  const riderPhone = rider?.phone || (order as any).delivery_phone || null;
+  const locAgeSec = rider?.location ? Math.max(0, Math.round((now - new Date(rider.location.at).getTime()) / 1000)) : null;
+
+  const visibleSteps = STATUS_STEPS.filter(s => s.key !== 'picked_up');
+  const effectiveCurrentIdx = currentStepIdx >= STATUS_STEPS.findIndex(s => s.key === 'picked_up')
+    ? currentStepIdx - 1
+    : currentStepIdx;
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       {/* ── HEADER ── */}
-      <View style={[styles.header, { backgroundColor: isDelivered ? '#10B981' : colors.primaryDark }]}>
-        <TouchableOpacity
+      <View style={styles.header}>
+        <IconButton
+          icon="close"
+          label="Close"
           onPress={() => {
             try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
             navigation.navigate('Main', { screen: 'Home' });
           }}
-          style={styles.backBtn}
-        >
-          <Ionicons name="close" size={20} color="white" />
-        </TouchableOpacity>
+        />
         <View style={{ flex: 1, marginLeft: 12 }}>
-          <Text style={{ fontSize: 11, color: 'rgba(255,255,255,0.7)', textTransform: 'uppercase', letterSpacing: 1 }}>
-            Order ID
-          </Text>
-          <Text style={{ fontSize: 18, fontWeight: '800', color: 'white' }}>
-            #{orderId.slice(-6).toUpperCase()}
-          </Text>
-          <Text style={{ fontSize: 13, color: 'rgba(255,255,255,0.8)', marginTop: 2 }}>
-            {(order as any).store_name || ''}
-          </Text>
+          <Text style={styles.headerStore} numberOfLines={1}>{(order as any).store_name || 'Your order'}</Text>
+          <Text style={styles.headerId}>Order #{String(orderId).slice(-6).toUpperCase()}</Text>
         </View>
-        {/* Live status pill */}
-        <View style={styles.statusPill}>
-          {!isDelivered && (
-            <Animated.View
-              style={[styles.pulseDot, { transform: [{ scale: pulse }] }]}
-            />
-          )}
-          <Text style={{ color: 'white', fontWeight: '700', fontSize: 12 }}>
-            {isCancelled ? 'Cancelled' : currentStep?.label || 'Processing'}
-          </Text>
-        </View>
+        <StatusPill status={isCancelled ? 'cancelled' : (order.order_status || order.status || 'confirmed')} />
       </View>
 
       <ScrollView contentContainerStyle={{ padding: spacing.lg, paddingBottom: 40 }}>
 
-        {/* ── LIVE ETA COUNTDOWN & PROGRESS BAR ── */}
+        {/* ── ETA HERO ── */}
         {!isCancelled && !isDelivered && (
           <View style={styles.etaCard}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-              <View>
-                <Text style={styles.etaLabel}>ESTIMATED ARRIVAL</Text>
-                <Text style={styles.etaTime}>{getEtaInfo().time}</Text>
-              </View>
-              <View style={styles.etaBadge}>
-                <Ionicons name="flash" size={11} color={colors.primary} style={{ marginRight: 3 }} />
-                <Text style={styles.etaBadgeText}>EXPRESS CAMPUS</Text>
-              </View>
+            <View style={styles.etaRing}>
+              <Animated.View style={[styles.etaRingPulse, { transform: [{ scale: pulse }] }]} />
+              <Ionicons name={currentStep?.icon || 'flash'} size={30} color={colors.primary} />
             </View>
-
-            {/* Visual Animated Progress Track */}
-            <View style={styles.etaProgressBg}>
-              <View style={[styles.etaProgressBar, { width: `${Math.round(getEtaInfo().progress * 100)}%` }]} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.etaLabel}>{onTheWay ? 'ARRIVING IN' : 'ESTIMATED ARRIVAL'}</Text>
+              <Text style={styles.etaTime}>{onTheWay && countdown ? countdown : eta.time}</Text>
+              <Text style={styles.etaDesc}>{eta.desc}</Text>
             </View>
-
-            <Text style={styles.etaDesc}>
-              {getEtaInfo().desc}
-            </Text>
+          </View>
+        )}
+        {!isCancelled && !isDelivered && (
+          <View style={styles.etaProgressBg}>
+            <View style={[styles.etaProgressBar, { width: `${Math.round(eta.progress * 100)}%` }]} />
           </View>
         )}
 
-        {/* ── OTP CARD — most important, shown prominently when delivery is active ── */}
-        {showOtp && (
-          <View style={styles.otpCard}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginBottom: 4 }}>
-              <Ionicons name="key" size={16} color={colors.primary} />
-              <Text style={styles.otpCardTitle}>Your Delivery OTP</Text>
-            </View>
-            <Text style={styles.otpCardSubtitle}>Share this PIN with your delivery partner to complete delivery</Text>
-            <Text style={styles.otpValue}>{otp}</Text>
-            <Text style={{ fontSize: 11, color: colors.primary, fontWeight: '600', textAlign: 'center', marginTop: 8 }}>
-              Keep this safe — only share when your order arrives
-            </Text>
-          </View>
-        )}
-
-        {/* ── DELIVERY PARTNER DIRECT CONTACT CARD ── */}
-        {!isCancelled && !isDelivered && (currentStep?.key === 'picked_up' || currentStep?.key === 'out_for_delivery' || (order as any).order_status === 'picked_up' || (order as any).order_status === 'out_for_delivery') && (
+        {/* ── LIVE RIDER ── */}
+        {onTheWay && (
           <View style={styles.riderCard}>
+            {rider?.location ? (
+              <View style={{ marginBottom: spacing.md }}>
+                <RiderMap lat={rider.location.lat} lng={rider.location.lng} />
+                <View style={styles.mapBadge}>
+                  <View style={styles.liveDot} />
+                  <Text style={styles.mapBadgeText}>
+                    LIVE{locAgeSec != null ? ` · ${locAgeSec < 60 ? `${locAgeSec}s` : `${Math.round(locAgeSec / 60)}m`} ago` : ''}
+                  </Text>
+                </View>
+              </View>
+            ) : (
+              <View style={styles.noMap}>
+                <Ionicons name="navigate-circle-outline" size={18} color={colors.textSubtle} />
+                <Text style={styles.noMapText}>Live location shows up here once your rider shares it.</Text>
+              </View>
+            )}
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <View style={[styles.riderAvatar, { backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' }]}>
-                <Ionicons name="bicycle" size={24} color="#FFF" />
+              <View style={styles.riderAvatar}>
+                <Text style={styles.riderInitial}>{(rider?.name || 'R').trim().charAt(0).toUpperCase()}</Text>
               </View>
               <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Text style={styles.riderName}>Delivery Partner Assigned</Text>
-                  <View style={styles.riderOnlineDot} />
-                </View>
-                <Text style={styles.riderSub}>En route to your hostel block with package</Text>
+                <Text style={styles.riderName} numberOfLines={1}>{rider?.name || 'Your rider'}</Text>
+                <Text style={styles.riderSub}>is bringing your order</Text>
               </View>
-            </View>
-
-            <View style={styles.riderActionRow}>
-              <TouchableOpacity
-                style={styles.riderCallBtn}
-                onPress={() => {
-                  try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
-                  Linking.openURL(`tel:${(order as any).delivery_phone || '918463037671'}`);
-                }}
-              >
-                <Ionicons name="call" size={14} color="#FFF" style={{ marginRight: 6 }} />
-                <Text style={styles.riderCallBtnText}>Call Partner</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.riderWaBtn}
-                onPress={() => {
-                  try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
-                  const num = ((order as any).delivery_phone || '918463037671').replace(/\D/g, '');
-                  const orderNum = primaryOrderId ? `#${String(primaryOrderId).slice(-6).toUpperCase()}` : '';
-                  const msg = encodeURIComponent(`Hi, I am waiting for my Zappit order ${orderNum} at ${(order as any).delivery_address || (order as any).address || 'my room'}.`);
-                  Linking.openURL(`https://wa.me/${num}?text=${msg}`);
-                }}
-              >
-                <Ionicons name="logo-whatsapp" size={14} color="#25D366" style={{ marginRight: 6 }} />
-                <Text style={styles.riderWaBtnText}>WhatsApp</Text>
-              </TouchableOpacity>
+              {riderPhone ? (
+                <TouchableOpacity
+                  accessibilityLabel="Call rider"
+                  style={styles.callBtn}
+                  onPress={() => {
+                    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
+                    Linking.openURL(`tel:${riderPhone}`);
+                  }}
+                >
+                  <Ionicons name="call" size={18} color={colors.onPrimary} />
+                </TouchableOpacity>
+              ) : null}
+              {riderPhone ? (
+                <TouchableOpacity
+                  accessibilityLabel="WhatsApp rider"
+                  style={styles.waBtn}
+                  onPress={() => {
+                    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
+                    const num = String(riderPhone).replace(/\D/g, '');
+                    const orderNum = primaryOrderId ? `#${String(primaryOrderId).slice(-6).toUpperCase()}` : '';
+                    const msg = encodeURIComponent(`Hi, I am waiting for my Zappit order ${orderNum} at ${(order as any).delivery_address || (order as any).address || 'my room'}.`);
+                    Linking.openURL(`https://wa.me/${num}?text=${msg}`);
+                  }}
+                >
+                  <Ionicons name="logo-whatsapp" size={18} color="#25D366" />
+                </TouchableOpacity>
+              ) : null}
             </View>
           </View>
         )}
 
-        {/* ── STATUS TIMELINE CARD ── */}
+        {/* ── DELIVERY PIN ── */}
+        {showOtp && (
+          <View style={styles.otpCard}>
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Ionicons name="key" size={14} color={colors.primary} />
+                <Text style={styles.otpCardTitle}>Delivery PIN</Text>
+              </View>
+              <Text style={styles.otpCardSubtitle}>Share it with your rider only when the order reaches you.</Text>
+            </View>
+            <Text style={styles.otpValue}>{otp}</Text>
+          </View>
+        )}
+
+        {/* ── STATUS TIMELINE ── */}
         {!isCancelled && (
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Live Status</Text>
-            {STATUS_STEPS.filter(s => s.key !== 'picked_up').map((step, index) => {
-              // Map picked_up to out_for_delivery index for display purposes
-              const displayIdx = STATUS_STEPS.filter(s => s.key !== 'picked_up').indexOf(step);
-              const effectiveCurrentIdx = currentStepIdx >= STATUS_STEPS.findIndex(s => s.key === 'picked_up')
-                ? currentStepIdx - 1
-                : currentStepIdx;
+            <Text style={styles.cardTitle}>Order status</Text>
+            {visibleSteps.map((step, displayIdx) => {
               const isDone = displayIdx <= effectiveCurrentIdx;
               const isCurrent = displayIdx === effectiveCurrentIdx;
-              const isLast = displayIdx === STATUS_STEPS.filter(s => s.key !== 'picked_up').length - 1;
-
+              const isLast = displayIdx === visibleSteps.length - 1;
+              const ts = getStepTimestamp(step.key);
               return (
                 <View key={step.key} style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-                  {/* Icon + connector */}
-                  <View style={{ alignItems: 'center', width: 36, flexShrink: 0 }}>
-                    <Animated.View style={[
+                  <View style={{ alignItems: 'center', width: 28 }}>
+                    <View style={[
                       styles.stepDot,
-                      isDone && { backgroundColor: step.color, alignItems: 'center', justifyContent: 'center' },
-                      isCurrent && {
-                        width: 36, height: 36, borderRadius: 18,
-                        borderWidth: 3, borderColor: step.color + '40',
-                      },
+                      isDone && { backgroundColor: isCurrent ? colors.primary : colors.success, borderColor: 'transparent' },
                     ]}>
-                      {isDone
-                        ? <Ionicons name={step.icon} size={isCurrent ? 18 : 15} color="#FFF" />
-                        : <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.borderColor }} />
-                      }
-                    </Animated.View>
-                    {!isLast && (
-                      <View style={[
-                        styles.connector,
-                        { backgroundColor: isDone ? step.color : colors.borderColor },
-                      ]} />
-                    )}
-                  </View>
-                  {/* Labels */}
-                  <View style={{ flex: 1, paddingTop: 6, paddingBottom: isLast ? 0 : 24, paddingLeft: 12 }}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <Text style={{
-                        fontSize: 15,
-                        fontWeight: isCurrent ? '800' : isDone ? '600' : '400',
-                        color: isDone ? colors.textMain : colors.textMuted,
-                      }}>
-                        {step.label}
-                      </Text>
-                      {getStepTimestamp(step.key) ? (
-                        <Text style={styles.stepTimestamp}>{getStepTimestamp(step.key)}</Text>
+                      {isDone ? (
+                        <Ionicons name={isCurrent ? step.icon : 'checkmark'} size={14} color={colors.onPrimary} />
                       ) : null}
                     </View>
-                    {isCurrent && (
-                      <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 3 }}>
-                        {step.desc}
-                      </Text>
+                    {!isLast && (
+                      <View style={[styles.connector, { backgroundColor: displayIdx < effectiveCurrentIdx ? colors.success : colors.borderColor }]} />
                     )}
+                  </View>
+                  <View style={{ flex: 1, paddingTop: 3, paddingBottom: isLast ? 0 : 18, paddingLeft: 12 }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Text style={[styles.stepLabel, isDone && { color: colors.textMain }, isCurrent && { fontWeight: '800' }]}>
+                        {step.label}
+                      </Text>
+                      {ts ? <Text style={styles.stepTimestamp}>{ts}</Text> : null}
+                    </View>
+                    {isCurrent && <Text style={styles.stepDesc}>{step.desc}</Text>}
                   </View>
                 </View>
               );
@@ -509,20 +518,85 @@ const OrderTrackerScreen = () => {
         )}
 
         {isCancelled && (
-          <View style={[styles.card, { borderColor: '#EF4444', borderWidth: 1 }]}>
-            <Ionicons name="close-circle-outline" size={48} color="#EF4444" style={{ alignSelf: 'center', marginBottom: 8 }} />
-            <Text style={{ fontSize: 18, fontWeight: '800', color: '#EF4444', textAlign: 'center' }}>Order Cancelled</Text>
+          <View style={[styles.card, { borderColor: colors.error, alignItems: 'center' }]}>
+            <Ionicons name="close-circle-outline" size={44} color={colors.error} style={{ marginBottom: 8 }} />
+            <Text style={{ fontSize: 18, fontWeight: '800', color: colors.errorText }}>Order cancelled</Text>
             <Text style={{ fontSize: 13, color: colors.textMuted, textAlign: 'center', marginTop: 6 }}>
-              Your order has been cancelled. If payment was made, you'll receive a refund within 5-7 business days.
+              If you paid, the refund reaches your account in 5 to 7 business days.
             </Text>
           </View>
         )}
 
+        {/* ── RATE YOUR ORDER ── */}
+        {isDelivered && (
+          ((order as any).rating || hasRatedLocally) ? (
+            <View style={[styles.card, { alignItems: 'center', paddingVertical: spacing.xl }]}>
+              <Ionicons name="checkmark-circle" size={40} color={colors.success} style={{ marginBottom: 6 }} />
+              <Text style={{ fontSize: 16, fontWeight: '800', color: colors.textMain }}>Thanks for rating</Text>
+              <View style={{ flexDirection: 'row', gap: 4, marginTop: 8 }}>
+                {[1, 2, 3, 4, 5].map((s) => (
+                  <Ionicons key={s} name={s <= Number((order as any).rating || selectedRating) ? 'star' : 'star-outline'} size={20} color={colors.primary} />
+                ))}
+              </View>
+              {(order as any).rating_feedback ? (
+                <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 8, textAlign: 'center' }}>
+                  "{(order as any).rating_feedback}"
+                </Text>
+              ) : null}
+            </View>
+          ) : (
+            <View style={[styles.card, { borderColor: colors.primary }]}>
+              <Text style={styles.rateTitle}>How was your order?</Text>
+              <Text style={styles.rateSub}>Your rating helps {(order as any).store_name || 'the store'} and other students.</Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 10, marginBottom: 6 }}>
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <TouchableOpacity
+                    key={star}
+                    accessibilityLabel={`${star} star${star > 1 ? 's' : ''}`}
+                    onPress={() => {
+                      try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
+                      if ((star >= 4) !== (selectedRating >= 4)) setSelectedTags([]);
+                      setSelectedRating(star);
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <Ionicons name={star <= selectedRating ? 'star' : 'star-outline'} size={36} color={colors.primary} />
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Text style={styles.rateWord}>{RATING_WORDS[selectedRating]}</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginBottom: 14 }}>
+                {(selectedRating >= 4 ? GOOD_TAGS : BAD_TAGS).map((tag) => {
+                  const on = selectedTags.includes(tag);
+                  return (
+                    <TouchableOpacity key={tag} onPress={() => toggleTag(tag)} style={[styles.ratingTag, on && styles.ratingTagActive]}>
+                      <Text style={[styles.ratingTagText, on && styles.ratingTagTextActive]}>{tag}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              <TextInput
+                style={styles.ratingInput}
+                placeholder="Anything else for the store? (optional)"
+                value={ratingFeedback}
+                onChangeText={setRatingFeedback}
+                maxLength={200}
+              />
+              <PrimaryButton
+                title={`Submit ${selectedRating}-star rating`}
+                onPress={handleRatingSubmit}
+                loading={isSubmittingRating}
+                disabled={isSubmittingRating}
+              />
+            </View>
+          )
+        )}
+
         {/* ── DELIVERY DETAILS ── */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Delivery Details</Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Ionicons name="location-outline" size={16} color={colors.primary} />
+          <Text style={styles.cardTitle}>Delivering to</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Ionicons name="location" size={16} color={colors.primary} />
             <Text style={{ fontSize: 14, color: colors.textMuted, flex: 1 }}>
               {(order as any).delivery_address || (order as any).address || 'N/A'}
             </Text>
@@ -531,186 +605,63 @@ const OrderTrackerScreen = () => {
 
         {/* ── ORDER SUMMARY ── */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Order Summary</Text>
+          <Text style={styles.cardTitle}>Your order</Text>
           {((order as any).items || []).map((item: any, i: number) => (
             <View key={i} style={styles.itemRow}>
-              <Text style={{ fontSize: 14, color: colors.textMuted, flex: 1 }}>
-                {item.qty || item.quantity || 1}× {item.name}
+              <VegMark veg={item.isVeg !== false && item.is_veg !== false} size={12} />
+              <Text style={{ fontSize: 14, color: colors.textMuted, flex: 1, marginLeft: 8 }}>
+                {item.qty || item.quantity || 1} × {item.name}
               </Text>
               <Text style={{ fontSize: 14, fontWeight: '700', color: colors.textMain }}>
                 ₹{(item.price || 0) * (item.qty || item.quantity || 1)}
               </Text>
             </View>
           ))}
-          <View style={[styles.itemRow, { borderTopWidth: 1, borderTopColor: colors.borderColor, marginTop: 8, paddingTop: 12 }]}>
-            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.textMain }}>Total Paid</Text>
-            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.primary }}>
+          <View style={[styles.itemRow, { borderTopWidth: 1, borderTopColor: colors.divider, marginTop: 8, paddingTop: 12 }]}>
+            <Text style={{ fontSize: 15, fontWeight: '800', color: colors.textMain, flex: 1 }}>Total paid</Text>
+            <Text style={{ fontSize: 15, fontWeight: '800', color: colors.textMain }}>
               ₹{(order as any).total_amount || 0}
             </Text>
           </View>
         </View>
 
-        {/* ── WHATSAPP SUPPORT BUTTON (1-TAP) ── */}
-        <TouchableOpacity
-          style={styles.whatsAppCard}
-          onPress={() => {
-            try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
-            handleWhatsAppSupport();
-          }}
-          activeOpacity={0.8}
-        >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <View style={[styles.whatsAppIconBg, { alignItems: 'center', justifyContent: 'center' }]}>
-              <Ionicons name="logo-whatsapp" size={20} color="#25D366" />
-            </View>
+        {/* ── HELP AND SHARE ── */}
+        <View style={styles.card}>
+          <TouchableOpacity
+            style={styles.linkRow}
+            onPress={() => {
+              try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
+              handleWhatsAppSupport();
+            }}
+          >
+            <Ionicons name="logo-whatsapp" size={20} color="#25D366" />
             <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 15, fontWeight: '700', color: colors.textMain }}>Need Help with this Order?</Text>
-              <Text style={{ fontSize: 12, color: colors.textMuted }}>Chat directly with Zappit Support on WhatsApp</Text>
+              <Text style={styles.linkTitle}>Need help with this order?</Text>
+              <Text style={styles.linkSub}>Chat with Zappit support on WhatsApp</Text>
             </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
-              <Text style={{ color: '#25D366', fontWeight: '800', fontSize: 14 }}>Chat</Text>
-              <Ionicons name="arrow-forward" size={13} color="#25D366" />
-            </View>
-          </View>
-        </TouchableOpacity>
-
-        {/* ── SHARE ORDER TRACKING BUTTON ── */}
-        <TouchableOpacity
-          style={styles.shareOrderBtn}
-          onPress={() => {
-            try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
-            handleShareOrder();
-          }}
-          activeOpacity={0.8}
-        >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <View style={[styles.shareIconBg, { alignItems: 'center', justifyContent: 'center' }]}>
-              <Ionicons name="share-social-outline" size={18} color={colors.primary} />
-            </View>
+            <Ionicons name="chevron-forward" size={16} color={colors.textSubtle} />
+          </TouchableOpacity>
+          <View style={{ height: 1, backgroundColor: colors.divider, marginVertical: spacing.md }} />
+          <TouchableOpacity
+            style={styles.linkRow}
+            onPress={() => {
+              try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
+              handleShareOrder();
+            }}
+          >
+            <Ionicons name="share-social-outline" size={20} color={colors.primary} />
             <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 15, fontWeight: '700', color: colors.textMain }}>Share Tracking with Roommate</Text>
-              <Text style={{ fontSize: 12, color: colors.textMuted }}>Send live order status link on WhatsApp</Text>
+              <Text style={styles.linkTitle}>Share with your roommate</Text>
+              <Text style={styles.linkSub}>Send the order status on WhatsApp</Text>
             </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
-              <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 14 }}>Share</Text>
-              <Ionicons name="arrow-forward" size={13} color={colors.primary} />
-            </View>
-          </View>
-        </TouchableOpacity>
+            <Ionicons name="chevron-forward" size={16} color={colors.textSubtle} />
+          </TouchableOpacity>
+        </View>
 
-        {/* ── POST-DELIVERY STAR RATING (⭐ 1-5 Stars) ── */}
-        {isDelivered && (
-          ((order as any).rating || hasRatedLocally) ? (
-            <View style={[styles.card, { borderColor: '#10B981', borderWidth: 1.5, alignItems: 'center', paddingVertical: spacing.xl }]}>
-              <Ionicons name="checkmark-circle" size={44} color="#10B981" style={{ marginBottom: 6 }} />
-              <Text style={{ fontSize: 17, fontWeight: '800', color: colors.textMain }}>Thank you for your rating!</Text>
-              <View style={{ flexDirection: 'row', gap: 4, marginTop: 8 }}>
-                {[1, 2, 3, 4, 5].map((s) => (
-                  <Ionicons
-                    key={s}
-                    name={s <= Number((order as any).rating || selectedRating) ? "star" : "star-outline"}
-                    size={20}
-                    color="#F59E0B"
-                  />
-                ))}
-              </View>
-              {(order as any).rating_feedback ? (
-                <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 8, fontStyle: 'italic' }}>
-                  "{(order as any).rating_feedback}"
-                </Text>
-              ) : null}
-            </View>
-          ) : (
-            <View style={[styles.card, { borderColor: colors.primary, borderWidth: 1.5 }]}>
-              <Text style={{ fontSize: 18, fontWeight: '800', color: colors.textMain, textAlign: 'center', marginBottom: 4 }}>
-                Rate Your Meal
-              </Text>
-              <Text style={{ fontSize: 13, color: colors.textMuted, textAlign: 'center', marginBottom: 16 }}>
-                How was your food from {(order as any).store_name || 'the kitchen'}?
-              </Text>
-              
-              {/* Star selector */}
-              <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 12, marginBottom: 16 }}>
-                {[1, 2, 3, 4, 5].map((star) => (
-                  <TouchableOpacity
-                    key={star}
-                    onPress={() => {
-                      try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
-                      setSelectedRating(star);
-                    }}
-                    activeOpacity={0.7}
-                  >
-                    <Ionicons
-                      name={star <= selectedRating ? "star" : "star-outline"}
-                      size={34}
-                      color="#F59E0B"
-                    />
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              {/* Quick feedback chips */}
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginBottom: 14 }}>
-                {['Fast Delivery ⚡', 'Delicious 😋', 'Hot & Fresh ♨️', 'Good Packaging 📦'].map((tag) => (
-                  <TouchableOpacity
-                    key={tag}
-                    onPress={() => toggleTag(tag)}
-                    style={[
-                      styles.ratingTag,
-                      selectedTags.includes(tag) && styles.ratingTagActive,
-                    ]}
-                  >
-                    <Text style={[
-                      styles.ratingTagText,
-                      selectedTags.includes(tag) && styles.ratingTagTextActive,
-                    ]}>{tag}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              {/* Optional note */}
-              <TextInput
-                style={styles.ratingInput}
-                placeholder="Any suggestions for the store? (optional)"
-                placeholderTextColor={colors.textMuted}
-                value={ratingFeedback}
-                onChangeText={setRatingFeedback}
-                maxLength={200}
-              />
-
-              <TouchableOpacity
-                style={[styles.submitRatingBtn, isSubmittingRating && { opacity: 0.6 }]}
-                onPress={handleRatingSubmit}
-                disabled={isSubmittingRating}
-              >
-                {isSubmittingRating ? (
-                  <ActivityIndicator color="#0B132B" size="small" />
-                ) : (
-                  <Text style={styles.submitRatingBtnText}>Submit {selectedRating}★ Rating</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          )
-        )}
-
-        {/* ── CTA on Delivered: 1-Tap Re-Order & Back to Home ── */}
         {isDelivered && (
           <View style={{ flexDirection: 'row', gap: 12, marginTop: 4 }}>
-            <TouchableOpacity
-              style={[styles.btn, { flex: 1, backgroundColor: 'rgba(255, 193, 7, 0.15)', borderWidth: 1.5, borderColor: colors.primary }]}
-              onPress={handleReorder}
-              activeOpacity={0.8}
-            >
-              <Text style={{ color: colors.primary, fontWeight: '800', fontSize: 15 }}>🔁 Re-Order</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.btn, { flex: 1, backgroundColor: colors.primary }]}
-              onPress={() => navigation.navigate('Main', { screen: 'Home' })}
-              activeOpacity={0.8}
-            >
-              <Text style={{ color: '#0B132B', fontWeight: '800', fontSize: 15 }}>🏠 Home</Text>
-            </TouchableOpacity>
+            <PrimaryButton title="Reorder" icon="refresh" variant="secondary" onPress={handleReorder} style={{ flex: 1 }} />
+            <PrimaryButton title="Home" icon="home" onPress={() => navigation.navigate('Main', { screen: 'Home' })} style={{ flex: 1 }} />
           </View>
         )}
       </ScrollView>
@@ -722,270 +673,99 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bgColor },
   centered: { flex: 1, justifyContent: 'center', alignItems: 'center' },
 
-  header: {
-    flexDirection: 'row', alignItems: 'center',
-    paddingHorizontal: spacing.lg, paddingVertical: spacing.lg,
-  },
-  backBtn: { padding: 4 },
-  statusPill: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    backgroundColor: 'rgba(255,255,255,0.2)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20,
-  },
-  pulseDot: {
-    width: 8, height: 8, borderRadius: 4, backgroundColor: 'white',
-  },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.lg, paddingVertical: spacing.md },
+  headerStore: { fontSize: 17, fontWeight: '800', color: colors.textMain },
+  headerId: { fontSize: 12, color: colors.textSubtle, marginTop: 1 },
 
-  // OTP Card — premium gold style
+  etaCard: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.lg,
+    backgroundColor: colors.cardBg, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.borderColor,
+    padding: spacing.lg, marginBottom: spacing.sm,
+  },
+  etaRing: {
+    width: 74, height: 74, borderRadius: 37, borderWidth: 3, borderColor: colors.primary,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primaryGlow,
+  },
+  etaRingPulse: {
+    position: 'absolute', width: 74, height: 74, borderRadius: 37,
+    borderWidth: 2, borderColor: 'rgba(255,193,7,0.25)',
+  },
+  etaLabel: { fontSize: 10, fontWeight: '700', color: colors.textSubtle, letterSpacing: 0.8 },
+  etaTime: { fontSize: 28, fontWeight: '800', color: colors.textMain, marginTop: 2 },
+  etaDesc: { fontSize: 12, color: colors.textMuted, marginTop: 2, lineHeight: 17 },
+  etaProgressBg: { height: 4, borderRadius: 2, backgroundColor: colors.raised, marginBottom: spacing.lg, overflow: 'hidden' },
+  etaProgressBar: { height: 4, borderRadius: 2, backgroundColor: colors.primary },
+
+  riderCard: {
+    backgroundColor: colors.cardBg, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.borderColor,
+    padding: spacing.md, marginBottom: spacing.lg,
+  },
+  mapBadge: {
+    position: 'absolute', top: 10, left: 10, flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: 'rgba(11,19,43,0.85)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.full,
+  },
+  liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.success },
+  mapBadgeText: { fontSize: 10, fontWeight: '800', color: colors.textMain, letterSpacing: 0.5 },
+  noMap: {
+    flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.raised,
+    borderRadius: radius.md, padding: spacing.md, marginBottom: spacing.md,
+  },
+  noMapText: { flex: 1, fontSize: 12, color: colors.textMuted },
+  riderAvatar: {
+    width: 44, height: 44, borderRadius: 22, backgroundColor: colors.warningGlow,
+    alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: colors.deliveryAccent,
+  },
+  riderInitial: { fontSize: 18, fontWeight: '800', color: colors.deliveryAccent },
+  riderName: { fontSize: 16, fontWeight: '700', color: colors.textMain },
+  riderSub: { fontSize: 12, color: colors.textMuted, marginTop: 1 },
+  callBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  waBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' },
+
   otpCard: {
-    backgroundColor: 'rgba(255,193,7,0.1)', borderRadius: radius.lg,
-    borderWidth: 2, borderColor: 'rgba(255,193,7,0.4)',
-    borderStyle: 'dashed',
-    padding: spacing.xl, marginBottom: spacing.lg, alignItems: 'center',
+    flexDirection: 'row', alignItems: 'center', gap: spacing.md,
+    backgroundColor: colors.primaryGlow, borderRadius: radius.lg,
+    borderWidth: 1.5, borderColor: 'rgba(255,193,7,0.45)', borderStyle: 'dashed',
+    padding: spacing.lg, marginBottom: spacing.lg,
   },
-  otpCardTitle: { fontSize: 15, fontWeight: '800', color: colors.primary, marginBottom: 4 },
-  otpCardSubtitle: {
-    fontSize: 12, color: colors.textMuted, textAlign: 'center',
-    marginBottom: 16, lineHeight: 18,
-  },
-  otpValue: {
-    fontSize: 44, fontWeight: '900', color: colors.primary,
-    letterSpacing: 10, fontFamily: 'monospace',
-  },
+  otpCardTitle: { fontSize: 14, fontWeight: '800', color: colors.primary },
+  otpCardSubtitle: { fontSize: 12, color: colors.textMuted, marginTop: 4, lineHeight: 17 },
+  otpValue: { fontSize: 34, fontWeight: '800', color: colors.primary, letterSpacing: 6 },
 
   card: {
     backgroundColor: colors.cardBg, borderRadius: radius.lg,
     borderWidth: 1, borderColor: colors.borderColor,
     padding: spacing.lg, marginBottom: spacing.lg,
   },
-  cardTitle: {
-    fontSize: 11, fontWeight: '700', color: colors.textMuted,
-    textTransform: 'uppercase', letterSpacing: 1, marginBottom: spacing.md,
-  },
+  cardTitle: { fontSize: 15, fontWeight: '700', color: colors.textMain, marginBottom: spacing.md },
 
-  // Timeline
   stepDot: {
-    width: 32, height: 32, borderRadius: 16, backgroundColor: colors.borderColor,
-    alignItems: 'center', justifyContent: 'center',
+    width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: colors.borderStrong,
+    backgroundColor: colors.bgColor, alignItems: 'center', justifyContent: 'center',
   },
-  connector: { width: 2, height: 24, marginVertical: 3 },
-  stepTimestamp: { fontSize: 11, fontWeight: '700', color: colors.primary, marginLeft: 8 },
+  connector: { width: 2, flex: 1, minHeight: 18, marginTop: 2 },
+  stepLabel: { fontSize: 14, fontWeight: '600', color: colors.textSubtle },
+  stepDesc: { fontSize: 12, color: colors.textMuted, marginTop: 3 },
+  stepTimestamp: { fontSize: 12, color: colors.textSubtle, fontWeight: '600' },
 
-  // Item row
-  itemRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
+  itemRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
 
-  btn: {
-    paddingVertical: 16, borderRadius: radius.lg,
-    alignItems: 'center', justifyContent: 'center', marginBottom: spacing.md,
-  },
+  linkRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  linkTitle: { fontSize: 14, fontWeight: '700', color: colors.textMain },
+  linkSub: { fontSize: 12, color: colors.textMuted, marginTop: 1 },
 
-  // WhatsApp Support Card
-  whatsAppCard: {
-    backgroundColor: 'rgba(37, 211, 102, 0.1)',
-    borderRadius: radius.lg,
-    borderWidth: 1.5,
-    borderColor: 'rgba(37, 211, 102, 0.4)',
-    padding: spacing.lg,
-    marginBottom: spacing.lg,
-  },
-  whatsAppIconBg: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(37, 211, 102, 0.2)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  // Rating tags & input
+  rateTitle: { fontSize: 18, fontWeight: '800', color: colors.textMain, textAlign: 'center' },
+  rateSub: { fontSize: 13, color: colors.textMuted, textAlign: 'center', marginTop: 4, marginBottom: 16 },
+  rateWord: { fontSize: 13, fontWeight: '700', color: colors.primary, textAlign: 'center', marginBottom: 14 },
   ratingTag: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: radius.full,
-    backgroundColor: 'rgba(255,255,255,0.06)',
-    borderWidth: 1,
-    borderColor: colors.borderColor,
+    paddingHorizontal: 12, paddingVertical: 7, borderRadius: radius.full,
+    backgroundColor: colors.raised, borderWidth: 1, borderColor: colors.borderColor,
   },
-  ratingTagActive: {
-    backgroundColor: 'rgba(255,193,7,0.18)',
-    borderColor: colors.primary,
-  },
-  ratingTagText: {
-    fontSize: 12,
-    color: colors.textMuted,
-    fontWeight: '600',
-  },
-  ratingTagTextActive: {
-    color: colors.primary,
-  },
+  ratingTagActive: { backgroundColor: colors.primaryGlow, borderColor: colors.primary },
+  ratingTagText: { fontSize: 12, fontWeight: '600', color: colors.textMuted },
+  ratingTagTextActive: { color: colors.primary },
   ratingInput: {
-    backgroundColor: 'rgba(255,255,255,0.05)',
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderColor,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 10,
-    color: colors.textMain,
-    fontSize: 13,
-    marginBottom: spacing.md,
-  },
-  submitRatingBtn: {
-    backgroundColor: colors.primary,
-    borderRadius: radius.md,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  submitRatingBtnText: {
-    color: '#0B132B',
-    fontWeight: '800',
-    fontSize: 14,
-  },
-
-  // Live ETA Card
-  etaCard: {
-    backgroundColor: '#1E293B',
-    borderRadius: radius.lg,
-    borderWidth: 1.5,
-    borderColor: 'rgba(255,193,7,0.3)',
-    padding: spacing.lg,
-    marginBottom: spacing.lg,
-  },
-  etaLabel: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: colors.primary,
-    letterSpacing: 1,
-    marginBottom: 2,
-  },
-  etaTime: {
-    fontSize: 26,
-    fontWeight: '900',
-    color: colors.textMain,
-  },
-  etaBadge: {
-    backgroundColor: 'rgba(255,193,7,0.15)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: 'rgba(255,193,7,0.3)',
-  },
-  etaBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: colors.primary,
-  },
-  etaProgressBg: {
-    height: 6,
-    backgroundColor: 'rgba(255,255,255,0.1)',
-    borderRadius: 3,
-    marginVertical: 12,
-    overflow: 'hidden',
-  },
-  etaProgressBar: {
-    height: '100%',
-    backgroundColor: colors.primary,
-    borderRadius: 3,
-  },
-  etaDesc: {
-    fontSize: 12,
-    color: colors.textMuted,
-    fontWeight: '500',
-  },
-
-  // Rider Card
-  riderCard: {
-    backgroundColor: colors.cardBg,
-    borderRadius: radius.lg,
-    borderWidth: 1.5,
-    borderColor: colors.borderColor,
-    padding: spacing.lg,
-    marginBottom: spacing.lg,
-  },
-  riderAvatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(139, 92, 246, 0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  riderName: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.textMain,
-  },
-  riderOnlineDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#10B981',
-  },
-  riderSub: {
-    fontSize: 12,
-    color: colors.textMuted,
-    marginTop: 2,
-  },
-  riderActionRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 14,
-  },
-  riderCallBtn: {
-    flex: 1,
-    backgroundColor: colors.primary,
-    paddingVertical: 10,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  riderCallBtnText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#0B132B',
-  },
-  riderWaBtn: {
-    flex: 1,
-    backgroundColor: 'rgba(37, 211, 102, 0.15)',
-    borderWidth: 1,
-    borderColor: 'rgba(37, 211, 102, 0.4)',
-    paddingVertical: 10,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  riderWaBtnText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#25D366',
-  },
-
-  // Share order button
-  shareOrderBtn: {
-    backgroundColor: 'rgba(255, 193, 7, 0.08)',
-    borderRadius: radius.lg,
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 193, 7, 0.25)',
-    padding: spacing.lg,
-    marginBottom: spacing.lg,
-  },
-  shareIconBg: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255, 193, 7, 0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  shareOrderTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: colors.textMain,
-  },
-  shareOrderSub: {
-    fontSize: 12,
-    color: colors.textMuted,
-    marginTop: 2,
+    backgroundColor: colors.raised, borderRadius: radius.md, borderWidth: 1, borderColor: colors.borderColor,
+    paddingHorizontal: spacing.md, paddingVertical: 12, color: colors.textMain, fontSize: 14, marginBottom: spacing.md,
   },
 });
 

@@ -13,17 +13,7 @@ import { Order } from '../types';
 import { Skeleton } from '../components/Skeleton';
 import { showToast } from '../store/toastStore';
 import { useActiveOrderStore } from '../store/activeOrderStore';
-
-const STATUS_CONFIG: Record<string, { label: string; color: string; icon: keyof typeof Ionicons.glyphMap }> = {
-  confirmed:        { label: 'Confirmed',        color: colors.primary, icon: 'checkmark-circle-outline' },
-  preparing:        { label: 'Preparing',        color: '#F59E0B',      icon: 'restaurant-outline' },
-  ready:            { label: 'Ready',            color: '#3B82F6',      icon: 'cube-outline' },
-  out_for_delivery: { label: 'Out for Delivery', color: '#8B5CF6',      icon: 'bicycle-outline' },
-  picked_up:        { label: 'On the Way',       color: '#8B5CF6',      icon: 'bicycle-outline' },
-  delivered:        { label: 'Delivered',        color: colors.success, icon: 'checkmark-done-circle-outline' },
-  pending:          { label: 'Payment Pending',  color: '#F59E0B',      icon: 'time-outline' },
-  cancelled:        { label: 'Cancelled',        color: colors.error,   icon: 'close-circle-outline' },
-};
+import { StatusPill, EmptyState } from '../components/ui/kit';
 
 const OrdersScreen = () => {
   const navigation = useNavigation<any>();
@@ -109,69 +99,61 @@ const OrdersScreen = () => {
 
   const renderItem = ({ item }: { item: Order }) => {
     const status = (item as any).order_status || item.status || 'confirmed';
-    const cfg = STATUS_CONFIG[status] || { label: status.replace(/_/g, ' ').toUpperCase(), color: colors.primary, emoji: '📋' };
-    const isActive = !['delivered', 'cancelled'].includes(status);
+    const isActive = !['delivered', 'cancelled', 'pending'].includes(status);
+    const canRate = status === 'delivered' && !(item as any).rating;
+    const rating = Number((item as any).rating || 0);
+    const created = new Date((item as any).created_at || item.createdAt!);
+    const openTracker = () => {
+      try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
+      navigation.navigate('OrderTracker', { orderIds: item.id || item._id });
+    };
 
     return (
-      <TouchableOpacity
-        style={[styles.card, isActive && { borderColor: cfg.color, borderWidth: 1.5 }]}
-        onPress={() => {
-          try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
-          navigation.navigate('OrderTracker', { orderIds: item.id || item._id });
-        }}
-        activeOpacity={0.8}
-      >
+      <TouchableOpacity style={[styles.card, isActive && styles.cardActive]} onPress={openTracker} activeOpacity={0.85}>
         <View style={styles.cardHeader}>
-          <View style={{ flex: 1, marginRight: 12 }}>
-            <Text style={styles.storeName}>{(item as any).store_name || item.storeName || 'Store'}</Text>
+          <View style={styles.storeIcon}>
+            <Ionicons name="storefront" size={18} color={colors.primary} />
+          </View>
+          <View style={{ flex: 1, marginHorizontal: 12 }}>
+            <Text style={styles.storeName} numberOfLines={1}>{(item as any).store_name || item.storeName || 'Store'}</Text>
             <Text style={styles.date}>
-              {new Date((item as any).created_at || item.createdAt!).toLocaleDateString()} at{' '}
-              {new Date((item as any).created_at || item.createdAt!).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              {created.toLocaleDateString([], { day: 'numeric', month: 'short' })} · {created.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ₹{(item as any).total_amount || item.totalAmount}
             </Text>
           </View>
-          <View style={[styles.statusBadge, { backgroundColor: `${cfg.color}22`, borderColor: cfg.color, flexDirection: 'row', alignItems: 'center' }]}>
-            <Ionicons name={cfg.icon} size={13} color={cfg.color} style={{ marginRight: 4 }} />
-            <Text style={[styles.statusText, { color: cfg.color }]}>{cfg.label}</Text>
-          </View>
+          <StatusPill status={status} />
         </View>
 
-        <View style={styles.divider} />
-
-        <View style={styles.itemsWrapper}>
-          <Text style={styles.itemsText} numberOfLines={2}>
-            {item.items.map((i: any) => `${i.qty || i.quantity || 1} × ${i.name || 'Item'}`).join(', ')}
-          </Text>
-        </View>
-
-        <View style={styles.footer}>
-          <Text style={styles.totalLabel}>Total</Text>
-          <Text style={styles.totalValue}>₹{(item as any).total_amount || item.totalAmount}</Text>
-        </View>
+        <Text style={styles.itemsText} numberOfLines={2}>
+          {item.items.map((i: any) => `${i.qty || i.quantity || 1} × ${i.name || 'Item'}`).join(', ')}
+        </Text>
 
         <View style={styles.actionsRow}>
-          <TouchableOpacity
-            style={[styles.reorderBtn, { flexDirection: 'row', alignItems: 'center' }]}
-            onPress={() => handleReorder(item)}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="repeat" size={13} color={colors.primary} style={{ marginRight: 5 }} />
-            <Text style={styles.reorderBtnText}>Re-Order</Text>
-          </TouchableOpacity>
+          {rating > 0 ? (
+            <View style={styles.ratedRow}>
+              {[1, 2, 3, 4, 5].map((n) => (
+                <Ionicons key={n} name={n <= rating ? 'star' : 'star-outline'} size={13} color={colors.primary} />
+              ))}
+              <Text style={styles.ratedText}>You rated</Text>
+            </View>
+          ) : canRate ? (
+            <TouchableOpacity style={styles.rateBtn} onPress={openTracker} activeOpacity={0.7}>
+              <Ionicons name="star-outline" size={13} color={colors.primary} />
+              <Text style={styles.rateBtnText}>Rate order</Text>
+            </TouchableOpacity>
+          ) : isActive ? (
+            <View style={styles.trackRow}>
+              <View style={styles.liveDot} />
+              <Text style={styles.trackText}>Track live</Text>
+            </View>
+          ) : <View />}
 
-          {isActive ? (
-            <View style={[styles.trackPill, { flexDirection: 'row', alignItems: 'center', gap: 2 }]}>
-              <Text style={{ fontSize: 12, color: cfg.color, fontWeight: '700' }}>
-                Track Live
-              </Text>
-              <Ionicons name="chevron-forward" size={12} color={cfg.color} />
-            </View>
+          {!isActive && status !== 'pending' ? (
+            <TouchableOpacity style={styles.reorderBtn} onPress={() => handleReorder(item)} activeOpacity={0.7}>
+              <Ionicons name="refresh" size={13} color={colors.onPrimary} />
+              <Text style={styles.reorderBtnText}>Reorder</Text>
+            </TouchableOpacity>
           ) : (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
-              <Text style={{ fontSize: 12, color: colors.textMuted }}>
-                Details
-              </Text>
-              <Ionicons name="chevron-forward" size={12} color={colors.textMuted} />
-            </View>
+            <Ionicons name="chevron-forward" size={16} color={colors.textSubtle} />
           )}
         </View>
       </TouchableOpacity>
@@ -181,7 +163,7 @@ const OrdersScreen = () => {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
-        <Text style={styles.title}>Your Orders</Text>
+        <Text style={styles.title}>Your orders</Text>
       </View>
 
       {loading ? (
@@ -198,11 +180,13 @@ const OrdersScreen = () => {
           </View>
         </View>
       ) : orders.length === 0 ? (
-        <View style={styles.center}>
-          <Ionicons name="receipt-outline" size={56} color={colors.textMuted} style={{ marginBottom: 16 }} />
-          <Text style={styles.emptyTitle}>No orders yet</Text>
-          <Text style={styles.emptyText}>When you place orders, they will appear here.</Text>
-        </View>
+        <EmptyState
+          icon="receipt-outline"
+          title="No orders yet"
+          text="Your campus orders will show up here."
+          action="Browse stores"
+          onAction={() => navigation.navigate('Home')}
+        />
       ) : (
         <FlatList
           data={orders}
@@ -229,42 +213,41 @@ const OrdersScreen = () => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bgColor },
-  header: { padding: spacing.xl, paddingBottom: spacing.sm },
+  header: { paddingHorizontal: spacing.xl, paddingTop: spacing.lg, paddingBottom: spacing.sm },
   title: { ...typography.h2, color: colors.textMain },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: spacing.xxl },
-  emptyTitle: { ...typography.h3, color: colors.textMain, marginBottom: 8 },
-  emptyText: { color: colors.textMuted, textAlign: 'center' },
 
   card: {
-    backgroundColor: colors.cardBg, borderRadius: radius.md, padding: spacing.lg,
-    marginBottom: spacing.lg, borderWidth: 1, borderColor: colors.borderColor,
+    backgroundColor: colors.cardBg, borderRadius: radius.lg, padding: spacing.lg,
+    marginBottom: spacing.md, borderWidth: 1, borderColor: colors.borderColor,
   },
-  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  storeName: { fontSize: 16, fontWeight: '700', color: colors.textMain, marginBottom: 2 },
-  date: { fontSize: 12, color: colors.textMuted },
-  statusBadge: {
-    flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 4,
-    borderRadius: 20, borderWidth: 1,
+  cardActive: { borderColor: 'rgba(255,193,7,0.5)' },
+  cardHeader: { flexDirection: 'row', alignItems: 'center' },
+  storeIcon: {
+    width: 40, height: 40, borderRadius: radius.md, backgroundColor: colors.primaryGlow,
+    alignItems: 'center', justifyContent: 'center',
   },
-  statusText: { fontSize: 11, fontWeight: '800' },
-  divider: { height: 1, backgroundColor: colors.borderColor, marginVertical: spacing.md },
-  itemsWrapper: { marginBottom: spacing.md },
-  itemsText: { fontSize: 14, color: colors.textMuted, lineHeight: 20 },
-  footer: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  totalLabel: { fontSize: 13, color: colors.textMuted, fontWeight: '600' },
-  totalValue: { fontSize: 16, color: colors.textMain, fontWeight: '700' },
+  storeName: { fontSize: 15, fontWeight: '700', color: colors.textMain },
+  date: { fontSize: 12, color: colors.textSubtle, marginTop: 2 },
+  itemsText: { fontSize: 13, color: colors.textMuted, lineHeight: 19, marginTop: spacing.md },
   actionsRow: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    marginTop: spacing.md, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.06)',
+    marginTop: spacing.md, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.divider,
   },
+  ratedRow: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  ratedText: { fontSize: 12, color: colors.textSubtle, marginLeft: 6 },
+  rateBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 5,
+    borderWidth: 1, borderColor: colors.primary, paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.full,
+  },
+  rateBtnText: { color: colors.primary, fontSize: 12, fontWeight: '700' },
+  trackRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.success },
+  trackText: { fontSize: 12, fontWeight: '700', color: colors.success },
   reorderBtn: {
-    backgroundColor: 'rgba(255, 193, 7, 0.15)', borderWidth: 1, borderColor: colors.primary,
-    paddingHorizontal: 14, paddingVertical: 6, borderRadius: radius.full,
+    flexDirection: 'row', alignItems: 'center', gap: 5,
+    backgroundColor: colors.primary, paddingHorizontal: 14, paddingVertical: 7, borderRadius: radius.full,
   },
-  reorderBtnText: { color: colors.primary, fontSize: 12, fontWeight: '700' },
-  trackPill: {
-    backgroundColor: 'rgba(255,255,255,0.08)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.full,
-  },
+  reorderBtnText: { color: colors.onPrimary, fontSize: 12, fontWeight: '800' },
 });
 
 export default OrdersScreen;
