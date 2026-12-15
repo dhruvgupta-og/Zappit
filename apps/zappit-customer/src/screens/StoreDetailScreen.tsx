@@ -1,66 +1,47 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { View, StyleSheet, ActivityIndicator, ScrollView, Image, TouchableOpacity, Platform, Alert } from 'react-native';
-import { Text } from '../components/ui/Text';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { View, StyleSheet, ScrollView, Image, TouchableOpacity, Alert, Switch } from 'react-native';
 import { useRoute, useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import { Text } from '../components/ui/Text';
+import { VegMark, RatingBadge, IconButton, EmptyState } from '../components/ui/kit';
 import { storesApi } from '../api/stores';
 import { useCartStore } from '../store/cartStore';
 import { colors } from '../theme/colors';
-import { typography, spacing, radius } from '../theme/typography';
 import { Store, MenuItem } from '../types';
 import { Skeleton } from '../components/Skeleton';
+
+const isAvailable = (m: MenuItem) => (m.is_available ?? m.isAvailable ?? m.available ?? true) !== false;
+const itemKey = (m: MenuItem) => (m.id || m._id) as string;
 
 const StoreDetailScreen = () => {
   const route = useRoute<any>();
   const navigation = useNavigation<any>();
   const insets = useSafeAreaInsets();
-  const { storeId } = route.params;
+  const { storeId, focusItemId } = route.params;
 
   const [store, setStore] = useState<Store | null>(null);
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [vegOnly, setVegOnly] = useState(false);
+  const [focused, setFocused] = useState<string | null>(focusItemId || null);
 
-  const cartItems = useCartStore((state) => state.items);
-  const addToCart = useCartStore((state) => state.addToCart);
-  const getCartStoreId = useCartStore((state) => state.getCartStoreId);
-  const clearCart = useCartStore((state) => state.clearCart);
-  const removeFromCart = useCartStore((state) => state.removeFromCart);
-  const getCartCount = useCartStore((state) => state.getCartCount);
-  const getCartTotal = useCartStore((state) => state.getCartTotal);
+  const scrollRef = useRef<ScrollView>(null);
+  const menuTop = useRef(0);
+  const sectionY = useRef<Record<string, number>>({});
+  const itemY = useRef<Record<string, number>>({});
 
-  const handleAddToCart = (item: MenuItem, currentStoreId: string, currentStoreName: string) => {
-    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
-    const existingStoreId = getCartStoreId();
-    if (existingStoreId && existingStoreId !== currentStoreId) {
-      Alert.alert(
-        'Replace cart item?',
-        'Your cart contains items from another store. Do you want to discard the selection and add items from this store?',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Replace',
-            style: 'destructive',
-            onPress: () => {
-              clearCart();
-              addToCart(item, currentStoreId, currentStoreName);
-            },
-          },
-        ]
-      );
-    } else {
-      addToCart(item, currentStoreId, currentStoreName);
-    }
-  };
-
-  const handleRemoveFromCart = (item: MenuItem, currentStoreId: string) => {
-    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
-    removeFromCart(item, currentStoreId);
-  };
+  const cartItems = useCartStore((s) => s.items);
+  const addToCart = useCartStore((s) => s.addToCart);
+  const getCartStoreId = useCartStore((s) => s.getCartStoreId);
+  const clearCart = useCartStore((s) => s.clearCart);
+  const removeFromCart = useCartStore((s) => s.removeFromCart);
+  const cartCount = useCartStore((s) => s.getCartCount());
+  const cartTotal = useCartStore((s) => s.getCartTotal());
 
   useEffect(() => {
-    const fetchStore = async () => {
+    (async () => {
       try {
         const { store: s, menu: m } = await storesApi.getById(storeId);
         setStore(s);
@@ -70,183 +51,198 @@ const StoreDetailScreen = () => {
       } finally {
         setLoading(false);
       }
-    };
-    fetchStore();
+    })();
   }, [storeId]);
 
-  const groupedMenu = useMemo(() => {
-    return menu.reduce((acc, item) => {
-      const category = item.category || 'Other';
-      if (!acc[category]) acc[category] = [];
-      acc[category].push(item);
-      return acc;
-    }, {} as Record<string, MenuItem[]>);
-  }, [menu]);
+  // Opened from search: scroll to the dish and highlight it briefly
+  useEffect(() => {
+    if (!focusItemId || loading) return;
+    const t = setTimeout(() => {
+      const y = itemY.current[focusItemId];
+      if (y !== undefined) scrollRef.current?.scrollTo({ y: Math.max(0, y - 120), animated: true });
+    }, 350);
+    const clear = setTimeout(() => setFocused(null), 2600);
+    return () => { clearTimeout(t); clearTimeout(clear); };
+  }, [focusItemId, loading]);
+
+  const sections = useMemo(() => {
+    const list = vegOnly ? menu.filter((m) => m.isVeg) : menu;
+    const grouped: Record<string, MenuItem[]> = {};
+    for (const item of list) {
+      const cat = item.category || 'Other';
+      (grouped[cat] = grouped[cat] || []).push(item);
+    }
+    // Available dishes first inside each category
+    return Object.entries(grouped).map(([cat, items]) => [cat, [...items].sort((a, b) => Number(isAvailable(b)) - Number(isAvailable(a)))] as const);
+  }, [menu, vegOnly]);
+
+  const sId = store ? (store.id || store._id)! : storeId;
+
+  const handleAdd = (item: MenuItem) => {
+    if (!store) return;
+    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
+    const existing = getCartStoreId();
+    if (existing && existing !== sId) {
+      Alert.alert(
+        'Start a new cart?',
+        'Your cart has dishes from another store. You can order from one store at a time.',
+        [
+          { text: 'Keep cart', style: 'cancel' },
+          { text: 'Start new', style: 'destructive', onPress: () => { clearCart(); addToCart(item, sId, store.name); } },
+        ],
+      );
+    } else {
+      addToCart(item, sId, store.name);
+    }
+  };
+
+  const handleRemove = (item: MenuItem) => {
+    try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
+    removeFromCart(item, sId);
+  };
 
   if (loading) {
     return (
       <View style={[styles.container, { paddingTop: insets.top + 16, paddingHorizontal: 16 }]}>
-        <Skeleton width="100%" height={220} borderRadius={18} style={{ marginBottom: 20 }} />
-        <Skeleton width="70%" height={26} borderRadius={8} style={{ marginBottom: 12 }} />
-        <Skeleton width="40%" height={16} borderRadius={6} style={{ marginBottom: 28 }} />
-        <Skeleton width="100%" height={100} borderRadius={14} style={{ marginBottom: 16 }} />
-        <Skeleton width="100%" height={100} borderRadius={14} style={{ marginBottom: 16 }} />
+        <Skeleton width="100%" height={150} borderRadius={20} style={{ marginBottom: 20 }} />
+        <Skeleton width="60%" height={22} borderRadius={8} style={{ marginBottom: 20 }} />
+        <Skeleton width="100%" height={130} borderRadius={16} style={{ marginBottom: 16 }} />
+        <Skeleton width="100%" height={130} borderRadius={16} />
       </View>
     );
   }
 
   if (!store) {
     return (
-      <View style={styles.loadingContainer}>
-        <Ionicons name="storefront-outline" size={48} color={colors.textMuted} style={{ marginBottom: 12 }} />
-        <Text style={{ color: colors.textMain, fontSize: 16, fontWeight: '600' }}>Store not found.</Text>
+      <View style={[styles.container, { justifyContent: 'center' }]}>
+        <EmptyState icon="storefront-outline" title="Store not found" action="Go back" onAction={() => navigation.goBack()} />
       </View>
     );
   }
 
-  const cartCount = getCartCount();
+  const queue = store.active_orders_count ?? 0;
 
   return (
     <View style={styles.container}>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: cartCount > 0 ? 120 : spacing.xxl }}
-      >
-        {/* Cover Image */}
-        <View style={styles.coverContainer}>
-          <Image 
-            source={{ uri: store.image || 'https://images.unsplash.com/photo-1550547660-d9450f859349?q=80&w=400&auto=format&fit=crop' }} 
-            style={styles.coverImage} 
-            resizeMode="cover"
-          />
-          <View style={[styles.headerOverlay, { paddingTop: Math.max(insets.top, 16) }]}>
-            <TouchableOpacity
-              onPress={() => {
-                try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
-                navigation.goBack();
-              }}
-              style={styles.iconBtn}
-            >
-              <Ionicons name="arrow-back" size={20} color="#fff" />
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.iconBtn}>
-              <Ionicons name="information-circle-outline" size={22} color="#fff" />
-            </TouchableOpacity>
-          </View>
+      <ScrollView ref={scrollRef} showsVerticalScrollIndicator={false} stickyHeaderIndices={[2]} contentContainerStyle={{ paddingBottom: cartCount > 0 ? 120 : 40 }}>
+        {/* 0: top bar */}
+        <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
+          <IconButton icon="chevron-back" label="Back" onPress={() => navigation.goBack()} />
+          <IconButton icon="search" label="Search dishes" onPress={() => navigation.navigate('Search')} />
         </View>
 
-        {/* Info Card */}
-        <View style={styles.infoWrapper}>
-          <View style={styles.infoCard}>
+        {/* 1: store card */}
+        <View style={styles.infoCard}>
+          {store.image ? <Image source={{ uri: store.image }} style={styles.cover} resizeMode="cover" /> : null}
+          <View style={styles.infoBody}>
             <View style={styles.infoRow}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.storeName}>{store.name}</Text>
-                <View style={styles.statsRow}>
-                  {store.rating && (
-                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                      <Ionicons name="star" size={12} color={colors.success} style={{ marginRight: 3 }} />
-                      <Text style={[styles.statText, { color: colors.success, fontWeight: '700' }]}>{store.rating}</Text>
-                    </View>
-                  )}
-                  {store.rating && <Text style={styles.statDot}> • </Text>}
-                  {store.delivery_time_mins && (
-                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                      <Ionicons name="time-outline" size={12} color={colors.textMuted} style={{ marginRight: 3 }} />
-                      <Text style={styles.statText}>{store.delivery_time_mins} mins</Text>
-                    </View>
-                  )}
-                  {store.is_open && store.active_orders_count !== undefined && (
-                    <>
-                      <Text style={styles.statDot}> • </Text>
-                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                        <Ionicons
-                          name={store.active_orders_count === 0 ? "flash" : "flame"}
-                          size={12}
-                          color={store.active_orders_count > 3 ? '#F59E0B' : colors.success}
-                          style={{ marginRight: 3 }}
-                        />
-                        <Text style={[styles.statText, { color: store.active_orders_count > 3 ? '#F59E0B' : colors.success, fontWeight: '700' }]}>
-                          {store.active_orders_count === 0 ? '0 in queue' : `${store.active_orders_count} in kitchen`}
-                        </Text>
-                      </View>
-                    </>
-                  )}
-                </View>
+                {store.tags && store.tags.length > 0 && <Text style={styles.storeTags}>{store.tags.join(' · ')}</Text>}
               </View>
-              {!store.is_open && (
-                <View style={styles.closedBadge}>
-                  <Text style={styles.closedBadgeText}>CLOSED</Text>
-                </View>
+              <View style={{ alignItems: 'center', gap: 3 }}>
+                <RatingBadge rating={store.rating} count={store.rating_count} />
+                {store.rating_count ? <Text style={styles.ratingCount}>{store.rating_count} ratings</Text> : null}
+              </View>
+            </View>
+            <View style={styles.divider} />
+            <View style={styles.metaRow}>
+              {store.is_open ? (
+                <>
+                  <Text style={[styles.meta, { color: colors.primary }]}>
+                    <Ionicons name="flash" size={13} color={colors.primary} /> {store.delivery_time_mins ? `${store.delivery_time_mins} min` : '10–15 min'}
+                  </Text>
+                  <Text style={[styles.meta, { color: queue > 3 ? colors.warning : colors.success }]}>
+                    {queue === 0 ? 'No queue' : `${queue} ${queue === 1 ? 'order' : 'orders'} in kitchen`}
+                  </Text>
+                </>
+              ) : (
+                <Text style={[styles.meta, { color: colors.errorText }]}>Closed now · not taking orders</Text>
               )}
             </View>
-            {store.tags && store.tags.length > 0 && (
-              <View style={styles.tagsRow}>
-                {store.tags.map((tag) => (
-                  <View key={tag} style={styles.tag}>
-                    <Text style={styles.tagText}>{tag}</Text>
-                  </View>
-                ))}
-              </View>
-            )}
           </View>
         </View>
 
-        {!store.is_open && (
-          <View style={styles.closedNotice}>
-            <Text style={styles.closedNoticeText}>This store is currently not accepting orders.</Text>
-          </View>
-        )}
+        {/* 2: sticky category bar */}
+        <View style={styles.stickyBar}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 16, alignItems: 'center' }}>
+            <View style={styles.vegToggle}>
+              <Switch
+                value={vegOnly}
+                onValueChange={setVegOnly}
+                trackColor={{ false: colors.borderStrong, true: colors.vegGreen }}
+                thumbColor="#fff"
+                style={{ transform: [{ scale: 0.8 }] }}
+                accessibilityLabel="Veg only"
+              />
+              <Text style={styles.chipText}>Veg</Text>
+            </View>
+            {sections.map(([cat]) => (
+              <TouchableOpacity
+                key={cat}
+                style={styles.catChip}
+                onPress={() => {
+                  const y = sectionY.current[cat];
+                  if (y !== undefined) scrollRef.current?.scrollTo({ y: menuTop.current + y - 60, animated: true });
+                }}
+              >
+                <Text style={styles.chipText}>{cat}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
 
-        {/* Menu Section */}
-        <View style={styles.menuContainer}>
-          {Object.entries(groupedMenu).map(([category, items]) => (
-            <View key={category} style={{ marginBottom: spacing.xl }}>
-              <Text style={styles.menuTitle}>{category}</Text>
+        {/* 3: menu */}
+        <View style={styles.menu} onLayout={(e) => { menuTop.current = e.nativeEvent.layout.y; }}>
+          {sections.length === 0 && <EmptyState icon="leaf-outline" title={vegOnly ? 'No veg dishes here' : 'No dishes yet'} />}
+          {sections.map(([cat, items]) => (
+            <View key={cat} onLayout={(e) => { sectionY.current[cat] = e.nativeEvent.layout.y; }}>
+              <Text style={styles.sectionTitle}>{cat} <Text style={styles.sectionCount}>({items.length})</Text></Text>
               {items.map((item) => {
-                const itemId = item.id || item._id;
-                const sId = store.id || store._id;
-                const inCart = cartItems[`${sId}_${itemId}`];
-
+                const id = itemKey(item);
+                const inCart = cartItems[`${sId}_${id}`];
+                const available = store.is_open && isAvailable(item);
                 return (
                   <View
-                    key={itemId}
-                    style={[styles.menuItem, !store.is_open && { opacity: 0.6 }]}
+                    key={id}
+                    onLayout={(e) => { itemY.current[id] = menuTop.current + (sectionY.current[cat] || 0) + e.nativeEvent.layout.y; }}
+                    style={[styles.item, focused === id && styles.itemFocused, !available && { opacity: 0.55 }]}
                   >
-                    <View style={styles.menuItemInfo}>
-                      {/* Veg/Non-veg indicator */}
-                      <View style={[styles.vegIndicator, { borderColor: item.isVeg ? colors.vegGreen : colors.nonVegRed }]}>
-                        <View style={[styles.vegDot, { backgroundColor: item.isVeg ? colors.vegGreen : colors.nonVegRed }]} />
-                      </View>
+                    <View style={{ flex: 1, gap: 4 }}>
+                      <VegMark veg={!!item.isVeg} />
                       <Text style={styles.itemName}>{item.name}</Text>
                       <Text style={styles.itemPrice}>₹{item.price}</Text>
-                      <Text style={styles.itemDesc} numberOfLines={2}>{item.desc || item.description}</Text>
+                      {(item.desc || item.description) ? (
+                        <Text style={styles.itemDesc} numberOfLines={2}>{item.desc || item.description}</Text>
+                      ) : null}
                     </View>
-                    <View style={styles.menuItemRight}>
-                      <Image source={{ uri: item.image }} style={styles.itemImage} />
-                      <View style={styles.actionContainer}>
-                        {store.is_open ? (
-                          inCart ? (
-                            <View style={styles.qtyControl}>
-                              <TouchableOpacity onPress={() => handleRemoveFromCart(item, sId!)} style={styles.qtyBtn}>
-                                <Ionicons name="remove" size={14} color="#FFF" />
-                              </TouchableOpacity>
-                              <Text style={styles.qtyText}>{inCart.qty}</Text>
-                              <TouchableOpacity onPress={() => handleAddToCart(item, sId!, store.name)} style={styles.qtyBtn}>
-                                <Ionicons name="add" size={14} color="#FFF" />
-                              </TouchableOpacity>
-                            </View>
-                          ) : (
-                            <TouchableOpacity
-                              style={styles.addBtn}
-                              onPress={() => handleAddToCart(item, sId!, store.name)}
-                            >
-                              <Text style={styles.addBtnText}>ADD</Text>
-                            </TouchableOpacity>
-                          )
-                        ) : (
-                          <View style={styles.closedItemBadge}>
-                            <Text style={styles.closedItemText}>CLOSED</Text>
+                    <View style={styles.itemRight}>
+                      {item.image ? (
+                        <Image source={{ uri: item.image }} style={styles.itemImg} />
+                      ) : (
+                        <View style={[styles.itemImg, styles.itemImgFallback]}>
+                          <Ionicons name="restaurant-outline" size={28} color={colors.textSubtle} />
+                        </View>
+                      )}
+                      <View style={styles.addWrap}>
+                        {!available ? (
+                          <View style={[styles.addBtn, { backgroundColor: colors.raised }]}>
+                            <Text style={[styles.addText, { color: colors.textMuted, fontSize: 12 }]}>{store.is_open ? 'SOLD OUT' : 'CLOSED'}</Text>
                           </View>
+                        ) : inCart ? (
+                          <View style={[styles.addBtn, styles.stepper]}>
+                            <TouchableOpacity onPress={() => handleRemove(item)} style={styles.stepBtn} accessibilityLabel={`Remove one ${item.name}`}>
+                              <Ionicons name="remove" size={18} color={colors.onPrimary} />
+                            </TouchableOpacity>
+                            <Text style={styles.stepQty}>{inCart.qty}</Text>
+                            <TouchableOpacity onPress={() => handleAdd(item)} style={styles.stepBtn} accessibilityLabel={`Add one ${item.name}`}>
+                              <Ionicons name="add" size={18} color={colors.onPrimary} />
+                            </TouchableOpacity>
+                          </View>
+                        ) : (
+                          <TouchableOpacity style={styles.addBtn} onPress={() => handleAdd(item)} accessibilityLabel={`Add ${item.name}`}>
+                            <Text style={styles.addText}>ADD</Text>
+                          </TouchableOpacity>
                         )}
                       </View>
                     </View>
@@ -258,21 +254,17 @@ const StoreDetailScreen = () => {
         </View>
       </ScrollView>
 
-      {/* Sticky Cart Footer */}
+      {/* Cart bar */}
       {cartCount > 0 && (
-        <View style={[styles.cartFooter, { paddingBottom: Math.max(insets.bottom, 20) }]}>
-          <TouchableOpacity
-            style={styles.cartBtn}
-            onPress={() => navigation.navigate('Main', { screen: 'Cart' } as any)}
-            activeOpacity={0.9}
-          >
+        <View style={[styles.cartWrap, { paddingBottom: Math.max(insets.bottom, 14) }]}>
+          <TouchableOpacity style={styles.cartBar} activeOpacity={0.9} onPress={() => navigation.navigate('CartStack')}>
             <View>
-              <Text style={styles.cartItemsText}>{cartCount} ITEM{cartCount > 1 ? 'S' : ''}</Text>
-              <Text style={styles.cartTotalText}>₹{getCartTotal()}</Text>
+              <Text style={styles.cartCount}>{cartCount} {cartCount === 1 ? 'item' : 'items'} added</Text>
+              <Text style={styles.cartTotal}>₹{cartTotal}</Text>
             </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Text style={styles.cartActionText}>Proceed to Pay</Text>
-              <Text style={{ color: '#fff', fontSize: 16, marginLeft: 8 }}>→</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Text style={styles.cartAction}>View cart</Text>
+              <Ionicons name="chevron-forward" size={18} color="#fff" />
             </View>
           </TouchableOpacity>
         </View>
@@ -283,97 +275,46 @@ const StoreDetailScreen = () => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bgColor },
-  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.bgColor },
-  coverContainer: { height: 220, position: 'relative' },
-  coverImage: { width: '100%', height: '100%' },
-  headerOverlay: {
-    position: 'absolute', top: 0, left: 0, right: 0,
-    flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: spacing.lg,
-    paddingBottom: 20,
-    backgroundColor: 'rgba(0,0,0,0.3)',
-  },
-  iconBtn: {
-    width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.2)',
-    alignItems: 'center', justifyContent: 'center',
-  },
+  topBar: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 16, paddingBottom: 12 },
+  infoCard: { marginHorizontal: 16, borderRadius: 20, backgroundColor: colors.cardBg, overflow: 'hidden' },
+  cover: { width: '100%', height: 130 },
+  infoBody: { padding: 16, gap: 10 },
+  infoRow: { flexDirection: 'row', gap: 12, alignItems: 'flex-start' },
+  storeName: { fontSize: 24, fontWeight: '800', color: colors.textMain, letterSpacing: -0.5 },
+  storeTags: { fontSize: 14, color: colors.textMuted, marginTop: 3 },
+  ratingCount: { fontSize: 11, color: colors.textMuted, fontWeight: '600' },
+  divider: { height: 1, backgroundColor: colors.borderColor },
+  metaRow: { flexDirection: 'row', gap: 14, flexWrap: 'wrap' },
+  meta: { fontSize: 13, fontWeight: '700', color: colors.textMuted },
 
-  infoWrapper: { marginTop: -40, paddingHorizontal: spacing.xl, zIndex: 10 },
-  infoCard: {
-    backgroundColor: colors.cardBg, borderRadius: radius.lg, padding: spacing.lg,
-    borderWidth: 1, borderColor: colors.borderColor,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 5,
-  },
-  infoRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
-  storeName: { ...typography.h2, color: colors.textMain, marginBottom: 4 },
-  statsRow: { flexDirection: 'row', alignItems: 'center', marginBottom: spacing.md },
-  statText: { fontSize: 14, color: colors.textMuted, fontWeight: '600' },
-  statDot: { color: colors.textMuted, marginHorizontal: 4 },
-  closedBadge: { backgroundColor: '#FEE2E2', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12 },
-  closedBadgeText: { color: '#991B1B', fontSize: 12, fontWeight: '800' },
-  tagsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  tag: { backgroundColor: colors.bgColor, paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.full },
-  tagText: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
+  stickyBar: { backgroundColor: colors.bgColor, paddingVertical: 12 },
+  vegToggle: { height: 36, paddingRight: 12, paddingLeft: 2, borderRadius: 10, borderWidth: 1, borderColor: colors.borderStrong, flexDirection: 'row', alignItems: 'center' },
+  catChip: { height: 36, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.borderStrong, justifyContent: 'center' },
+  chipText: { fontSize: 13, fontWeight: '700', color: colors.textMain },
 
-  closedNotice: {
-    margin: spacing.xl, backgroundColor: 'rgba(239,68,68,0.1)',
-    borderWidth: 1, borderColor: 'rgba(239,68,68,0.2)',
-    padding: spacing.md, borderRadius: radius.md, alignItems: 'center',
-  },
-  closedNoticeText: { color: colors.error, fontWeight: '700', fontSize: 14 },
-
-  menuContainer: { padding: spacing.xl },
-  menuTitle: { ...typography.h3, color: colors.textMain, marginBottom: spacing.lg },
-  menuItem: {
-    flexDirection: 'row', justifyContent: 'space-between',
-    borderBottomWidth: 1, borderBottomColor: colors.borderColor,
-    paddingBottom: spacing.xxl, marginBottom: spacing.xxl,
-  },
-  menuItemInfo: { flex: 1, paddingRight: spacing.lg },
-  vegIndicator: {
-    width: 16, height: 16, borderWidth: 1, borderRadius: 4,
-    alignItems: 'center', justifyContent: 'center', marginBottom: spacing.sm,
-  },
-  vegDot: { width: 8, height: 8, borderRadius: 4 },
-  itemName: { ...typography.h4, color: colors.textMain, marginBottom: 4 },
-  itemPrice: { fontSize: 15, fontWeight: '600', color: colors.textMain, marginBottom: spacing.sm },
+  menu: { paddingHorizontal: 16 },
+  sectionTitle: { fontSize: 18, fontWeight: '800', color: colors.textMain, marginTop: 8, marginBottom: 4 },
+  sectionCount: { fontSize: 14, fontWeight: '600', color: colors.textMuted },
+  item: { flexDirection: 'row', gap: 14, paddingVertical: 18, borderBottomWidth: 1, borderBottomColor: colors.divider, borderStyle: 'dashed' },
+  itemFocused: { backgroundColor: colors.primaryGlow, marginHorizontal: -16, paddingHorizontal: 16 },
+  itemName: { fontSize: 17, fontWeight: '700', color: colors.textMain },
+  itemPrice: { fontSize: 15, fontWeight: '600', color: colors.textMain },
   itemDesc: { fontSize: 13, color: colors.textMuted, lineHeight: 18 },
+  itemRight: { width: 124, height: 136, alignItems: 'center' },
+  itemImg: { width: 124, height: 120, borderRadius: 16 },
+  itemImgFallback: { backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' },
+  addWrap: { position: 'absolute', bottom: 0, left: 12, right: 12 },
+  addBtn: { height: 38, borderRadius: 10, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 8, shadowOffset: { width: 0, height: 4 }, elevation: 4 },
+  addText: { color: colors.addGreen, fontSize: 15, fontWeight: '800' },
+  stepper: { backgroundColor: colors.primary, flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 2 },
+  stepBtn: { width: 34, height: 38, alignItems: 'center', justifyContent: 'center' },
+  stepQty: { fontSize: 16, fontWeight: '800', color: colors.onPrimary },
 
-  menuItemRight: { width: 110, alignItems: 'center' },
-  itemImage: { width: 110, height: 100, borderRadius: radius.md, backgroundColor: colors.borderColor },
-  actionContainer: { position: 'absolute', bottom: -14, width: 96 },
-  addBtn: {
-    backgroundColor: colors.cardBg, borderWidth: 1, borderColor: colors.primary,
-    borderRadius: radius.sm, height: 36, alignItems: 'center', justifyContent: 'center',
-    shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.2, shadowRadius: 4, elevation: 2,
-  },
-  addBtnText: { color: colors.primary, fontWeight: '700', fontSize: 14 },
-  qtyControl: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    backgroundColor: colors.cardBg, borderWidth: 1, borderColor: colors.primary,
-    borderRadius: radius.sm, height: 36, paddingHorizontal: 4,
-  },
-  qtyBtn: { width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
-  qtyBtnText: { color: colors.primary, fontSize: 18, fontWeight: '600' },
-  qtyText: { color: colors.primary, fontWeight: '800', fontSize: 15 },
-  closedItemBadge: {
-    backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: '#E2E8F0',
-    borderRadius: radius.sm, height: 36, alignItems: 'center', justifyContent: 'center',
-  },
-  closedItemText: { color: '#94A3B8', fontSize: 11, fontWeight: '800' },
-
-  cartFooter: {
-    position: 'absolute', bottom: 0, left: 0, right: 0,
-    backgroundColor: 'transparent', paddingHorizontal: spacing.xl,
-  },
-  cartBtn: {
-    backgroundColor: colors.primaryDark, borderRadius: radius.lg,
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    padding: spacing.lg,
-    shadowColor: colors.primary, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 10, elevation: 6,
-  },
-  cartItemsText: { color: '#fff', fontWeight: '700', fontSize: 14 },
-  cartTotalText: { color: 'rgba(255,255,255,0.9)', fontSize: 13, marginTop: 2 },
-  cartActionText: { color: '#fff', fontWeight: '700', fontSize: 16 },
+  cartWrap: { position: 'absolute', left: 12, right: 12, bottom: 0 },
+  cartBar: { height: 58, borderRadius: 16, backgroundColor: colors.addGreen, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, shadowColor: '#000', shadowOpacity: 0.4, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: 8 },
+  cartCount: { color: '#fff', fontSize: 13, fontWeight: '700' },
+  cartTotal: { color: '#fff', fontSize: 16, fontWeight: '800' },
+  cartAction: { color: '#fff', fontSize: 16, fontWeight: '800' },
 });
 
 export default StoreDetailScreen;

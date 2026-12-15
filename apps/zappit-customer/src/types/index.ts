@@ -25,7 +25,8 @@ export interface Store {
   college_name?: string;
   is_open: boolean;
   rating?: number;
-  delivery_time_mins?: number;
+  rating_count?: number;
+  delivery_time_mins?: number | string;
   tags?: string[];
   owner_id?: string;
   created_at?: string;
@@ -46,6 +47,7 @@ export interface MenuItem {
   category?: string;
   isVeg: boolean;
   isAvailable?: boolean;
+  is_available?: boolean;
   available?: boolean;
 }
 

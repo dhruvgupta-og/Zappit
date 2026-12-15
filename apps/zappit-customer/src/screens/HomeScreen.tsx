@@ -1,56 +1,64 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { View, TouchableOpacity, StyleSheet, FlatList, Image, ActivityIndicator, RefreshControl, ScrollView, Dimensions, Animated } from 'react-native';
-import { Text } from '../components/ui/Text';
-import { TextInput } from '../components/ui/TextInput';
-import { useFocusEffect } from '@react-navigation/native';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { View, TouchableOpacity, StyleSheet, FlatList, Image, RefreshControl, ScrollView, Dimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Text } from '../components/ui/Text';
+import { TextInput } from '../components/ui/TextInput';
+import { RatingBadge, EmptyState } from '../components/ui/kit';
 import { storesApi } from '../api/stores';
 import { useAuthStore } from '../store/authStore';
 import { colors } from '../theme/colors';
-import { typography, spacing, radius } from '../theme/typography';
+import { spacing } from '../theme/typography';
 import { Store, Banner } from '../types';
 import { StoreCardSkeleton } from '../components/Skeleton';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const BANNER_HEIGHT = (SCREEN_WIDTH - 40) / 3;
-const CATEGORIES = ['All', 'Snacks', 'Meals', 'Drinks', 'Healthy'];
-const POPULAR_CRAVINGS = ['Maggi', 'Cold Coffee', 'Sandwich', 'Burger', 'Biryani', 'Chai', 'Rolls', 'Pizza'];
+const BANNER_WIDTH = SCREEN_WIDTH - 32;
+const BANNER_HEIGHT = Math.round(BANNER_WIDTH / 2.6);
 
-const toTitleCase = (str: string) => {
-  return str
-    .split(' ')
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
-    .join(' ');
-};
+// Store tags the filter chips match on
+const CATEGORIES = ['All', 'Meals', 'Snacks', 'Drinks', 'Healthy'];
+
+// "What's on your mind?" shortcuts: each opens search for that dish
+const CRAVINGS: { label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+  { label: 'Maggi', icon: 'restaurant' },
+  { label: 'Coffee', icon: 'cafe' },
+  { label: 'Sandwich', icon: 'fast-food' },
+  { label: 'Rolls', icon: 'nutrition' },
+  { label: 'Pizza', icon: 'pizza' },
+  { label: 'Chai', icon: 'cafe-outline' },
+  { label: 'Biryani', icon: 'flame' },
+  { label: 'Shakes', icon: 'beer' },
+];
+
+const tap = () => { try { Haptics.selectionAsync(); } catch {} };
 
 const HomeScreen = ({ navigation }: any) => {
+  const insets = useSafeAreaInsets();
   const [stores, setStores] = useState<Store[]>([]);
   const [banners, setBanners] = useState<Banner[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState('All');
+  const [openOnly, setOpenOnly] = useState(false);
   const [address, setAddress] = useState('Engineering Block A');
   const [collegeName, setCollegeName] = useState('Campus');
   const [collegeId, setCollegeId] = useState('');
-  
+  const [isEditingAddress, setIsEditingAddress] = useState(false);
+  const [bannerIndex, setBannerIndex] = useState(0);
+  const bannerRef = useRef<ScrollView>(null);
+
   const { profile } = useAuthStore();
   const activeCollegeId = profile?.college_id || collegeId;
   const activeCollegeName = profile?.college_name || profile?.college || collegeName;
-  const [currentBannerIndex, setCurrentBannerIndex] = useState(0);
-  const [isEditingAddress, setIsEditingAddress] = useState(false);
-
-  const bannerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const firstName = (profile?.name || '').trim().split(' ')[0];
 
   const fetchData = async (showLoader = true) => {
     if (showLoader) setLoading(true);
     try {
-      const [storesData, bannersData] = await Promise.all([
-        storesApi.getAll(),
-        storesApi.getActiveBanners(),
-      ]);
+      const [storesData, bannersData] = await Promise.all([storesApi.getAll(), storesApi.getActiveBanners()]);
       setStores(storesData);
       setBanners(bannersData);
     } catch (err) {
@@ -63,7 +71,6 @@ const HomeScreen = ({ navigation }: any) => {
 
   useEffect(() => {
     fetchData();
-    // Load persisted address
     AsyncStorage.getItem('userAddress').then((v) => v && setAddress(v));
     AsyncStorage.getItem('userCollegeName').then((v) => v && setCollegeName(v));
     AsyncStorage.getItem('userCollegeId').then((v) => v && setCollegeId(v));
@@ -72,174 +79,83 @@ const HomeScreen = ({ navigation }: any) => {
   // Banner auto-scroll
   useEffect(() => {
     if (banners.length <= 1) return;
-    bannerTimer.current = setInterval(() => {
-      setCurrentBannerIndex((prev) => (prev + 1) % banners.length);
-    }, 7000);
-    return () => { if (bannerTimer.current) clearInterval(bannerTimer.current); };
+    const t = setInterval(() => {
+      setBannerIndex((prev) => {
+        const next = (prev + 1) % banners.length;
+        bannerRef.current?.scrollTo({ x: next * (BANNER_WIDTH + 12), animated: true });
+        return next;
+      });
+    }, 6000);
+    return () => clearInterval(t);
   }, [banners.length]);
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visibleStores = useMemo(() => {
+    return stores
+      .filter((s) => !activeCollegeId || !s.college_id || s.college_id === activeCollegeId)
+      .filter((s) => activeCategory === 'All' || (s.tags || []).includes(activeCategory))
+      .filter((s) => !openOnly || s.is_open)
+      // Open stores first
+      .sort((a, b) => Number(b.is_open) - Number(a.is_open));
+  }, [stores, activeCollegeId, activeCategory, openOnly]);
 
-  const filteredStores = useMemo(() => {
-    return stores.filter((store) => {
-      const matchesSearch =
-        !normalizedQuery ||
-        store.name.toLowerCase().includes(normalizedQuery) ||
-        (store.menuItemsForSearch &&
-          store.menuItemsForSearch.some((item) =>
-            item.toLowerCase().includes(normalizedQuery)
-          )) ||
-        (store.tags &&
-          store.tags.some((tag) =>
-            tag.toLowerCase().includes(normalizedQuery)
-          ));
+  const openCount = visibleStores.filter((s) => s.is_open).length;
 
-      const matchesCategory =
-        activeCategory === 'All' || (store.tags && store.tags.includes(activeCategory));
-      const matchesCollege = 
-        !activeCollegeId || !store.college_id || store.college_id === activeCollegeId;
-
-      return matchesSearch && matchesCategory && matchesCollege;
-    });
-  }, [stores, normalizedQuery, activeCategory, activeCollegeId]);
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    fetchData(false);
+  const saveAddress = () => {
+    setIsEditingAddress(false);
+    AsyncStorage.setItem('userAddress', address);
   };
 
-  const renderBannerCarousel = () => {
-    if (banners.length === 0) return null;
-    return (
-      <View style={styles.bannerContainer}>
-        <ScrollView
-          horizontal pagingEnabled showsHorizontalScrollIndicator={false}
-          onMomentumScrollEnd={(e) => {
-            const idx = Math.round(e.nativeEvent.contentOffset.x / (SCREEN_WIDTH - 40));
-            setCurrentBannerIndex(idx);
-          }}
-          contentOffset={{ x: currentBannerIndex * (SCREEN_WIDTH - 40), y: 0 }}
-        >
-          {banners.map((b, i) => (
-            <TouchableOpacity key={b.id || i} activeOpacity={0.9} style={{ width: SCREEN_WIDTH - 40 }}>
-              <Image
-                source={{ uri: b.image || b.imageUrl }}
-                style={styles.bannerImage}
-                resizeMode="cover"
-              />
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-        {/* Dots */}
-        <View style={styles.dotsRow}>
-          {banners.map((_, i) => (
-            <View
-              key={i}
-              style={[
-                styles.dot,
-                currentBannerIndex === i ? styles.dotActive : styles.dotInactive,
-              ]}
-            />
-          ))}
-        </View>
-      </View>
-    );
+  const openSearch = (q?: string) => {
+    tap();
+    navigation.navigate('Search', q ? { query: q } : undefined);
   };
 
   const renderStoreCard = ({ item: store }: { item: Store }) => {
-    const matchingDishes =
-      normalizedQuery && store.menuItemsForSearch
-        ? store.menuItemsForSearch
-            .filter((dish) => dish.toLowerCase().includes(normalizedQuery))
-            .slice(0, 3)
-            .map(toTitleCase)
-        : [];
-    const totalMatchingCount =
-      normalizedQuery && store.menuItemsForSearch
-        ? store.menuItemsForSearch.filter((dish) =>
-            dish.toLowerCase().includes(normalizedQuery)
-          ).length
-        : 0;
-
+    const queue = store.active_orders_count ?? 0;
     return (
       <TouchableOpacity
-        style={[styles.storeCard, !store.is_open && { opacity: 0.6 }]}
+        style={styles.storeCard}
+        activeOpacity={0.9}
         onPress={() => {
           try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
           navigation.navigate('StoreDetail', { storeId: store.id || store._id });
         }}
-        activeOpacity={0.85}
       >
-        <View style={styles.storeImageContainer}>
-          <Image
-            source={{ uri: store.image || 'https://images.unsplash.com/photo-1550547660-d9450f859349?q=80&w=400&auto=format&fit=crop' }}
-            style={styles.storeImage}
-            resizeMode="cover"
-          />
-          {!store.is_open && (
-            <View style={styles.closedOverlay}>
-              <Text style={styles.closedText}>CLOSED</Text>
+        <View style={styles.storePhotoWrap}>
+          {store.image ? (
+            <Image source={{ uri: store.image }} style={styles.storePhoto} resizeMode="cover" />
+          ) : (
+            <View style={[styles.storePhoto, styles.photoFallback]}>
+              <Ionicons name="storefront" size={40} color={colors.textSubtle} />
             </View>
           )}
-          {store.rating && (
-            <View style={styles.ratingBadge}>
-              <Ionicons name="star" size={11} color="#F59E0B" style={{ marginRight: 3 }} />
-              <Text style={styles.ratingText}>{store.rating}</Text>
+          {!store.is_open && (
+            <View style={styles.closedOverlay}>
+              <Text style={styles.closedText}>Closed now</Text>
+            </View>
+          )}
+          {store.is_open && queue > 3 && (
+            <View style={styles.busyTag}>
+              <Ionicons name="flame" size={13} color="#fff" />
+              <Text style={styles.busyText}>Busy · {queue} in kitchen</Text>
             </View>
           )}
         </View>
         <View style={styles.storeInfo}>
           <View style={styles.storeRow}>
-            <View style={{ flex: 1, paddingRight: spacing.sm }}>
-              <Text style={styles.storeName} numberOfLines={1}>{store.name}</Text>
-              {store.is_open && store.active_orders_count !== undefined && (
-                <View style={styles.queueRow}>
-                  <Ionicons
-                    name={store.active_orders_count === 0 ? "flash" : "flame"}
-                    size={12}
-                    color={store.active_orders_count > 3 ? '#EF4444' : '#10B981'}
-                    style={{ marginRight: 4 }}
-                  />
-                  <Text style={[styles.queueText, store.active_orders_count > 3 && styles.queueTextBusy]}>
-                    {store.active_orders_count === 0
-                      ? '0 orders in queue'
-                      : `${store.active_orders_count} orders in kitchen`}
-                  </Text>
-                </View>
-              )}
-            </View>
-            <View style={{ alignItems: 'flex-end' }}>
-              {store.delivery_time_mins && (
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <Ionicons name="time-outline" size={12} color={colors.textMuted} style={{ marginRight: 3 }} />
-                  <Text style={styles.deliveryTime}>{store.delivery_time_mins} mins</Text>
-                </View>
-              )}
-              <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 2 }}>
-                <Ionicons name="location-outline" size={11} color={colors.textMuted} style={{ marginRight: 2 }} />
-                <Text style={styles.collegeBadge}>{store.college_name || 'All Campuses'}</Text>
-              </View>
-            </View>
+            <Text style={styles.storeName} numberOfLines={1}>{store.name}</Text>
+            <RatingBadge rating={store.rating} count={store.rating_count} />
           </View>
-
-          {/* Deep Dish Search Match Badge */}
-          {matchingDishes.length > 0 && (
-            <View style={styles.dishMatchBadge}>
-              <Ionicons name="restaurant" size={12} color={colors.primary} style={{ marginRight: 5 }} />
-              <Text style={styles.dishMatchText} numberOfLines={1}>
-                Serves: <Text style={styles.dishMatchNames}>{matchingDishes.join(', ')}</Text>
-                {totalMatchingCount > 3 ? ` +${totalMatchingCount - 3} more` : ''}
-              </Text>
-            </View>
-          )}
-
           {store.tags && store.tags.length > 0 && (
-            <View style={styles.tagsRow}>
-              {store.tags.map((tag) => (
-                <View key={tag} style={styles.tag}>
-                  <Text style={styles.tagText}>{tag}</Text>
-                </View>
-              ))}
+            <Text style={styles.storeTags} numberOfLines={1}>{store.tags.join(' · ')}</Text>
+          )}
+          {store.is_open && (
+            <View style={styles.etaRow}>
+              <Ionicons name="flash" size={13} color={colors.primary} />
+              <Text style={styles.etaText}>
+                {store.delivery_time_mins ? `${store.delivery_time_mins} min` : '10–15 min'}
+                {queue === 0 ? ' · no queue' : ''}
+              </Text>
             </View>
           )}
         </View>
@@ -247,186 +163,131 @@ const HomeScreen = ({ navigation }: any) => {
     );
   };
 
+  const header = (
+    <View>
+      {/* Offer banners (managed in admin) */}
+      {banners.length > 0 && (
+        <View style={{ marginBottom: 22 }}>
+          <ScrollView
+            ref={bannerRef}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            snapToInterval={BANNER_WIDTH + 12}
+            decelerationRate="fast"
+            contentContainerStyle={{ paddingHorizontal: 16, gap: 12 }}
+            onMomentumScrollEnd={(e) => setBannerIndex(Math.round(e.nativeEvent.contentOffset.x / (BANNER_WIDTH + 12)))}
+          >
+            {banners.map((b, i) => (
+              <Image key={b.id || i} source={{ uri: b.image || b.imageUrl }} style={styles.banner} resizeMode="cover" />
+            ))}
+          </ScrollView>
+          {banners.length > 1 && (
+            <View style={styles.dots}>
+              {banners.map((_, i) => (
+                <View key={i} style={[styles.dot, i === bannerIndex && styles.dotActive]} />
+              ))}
+            </View>
+          )}
+        </View>
+      )}
+
+      {/* What's on your mind? */}
+      <Text style={styles.mindTitle}>{firstName ? `${firstName}, what's on your mind?` : "What's on your mind?"}</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.mindRow}>
+        {CRAVINGS.map((c) => (
+          <TouchableOpacity key={c.label} style={styles.mindItem} onPress={() => openSearch(c.label)} activeOpacity={0.8}>
+            <View style={styles.mindCircle}>
+              <Ionicons name={c.icon} size={26} color={colors.primary} />
+            </View>
+            <Text style={styles.mindLabel}>{c.label}</Text>
+          </TouchableOpacity>
+        ))}
+      </ScrollView>
+
+      {/* Filters */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+        <TouchableOpacity
+          style={[styles.filterChip, openOnly && styles.filterChipOn]}
+          onPress={() => { tap(); setOpenOnly(!openOnly); }}
+        >
+          <Ionicons name="flash" size={13} color={openOnly ? colors.success : colors.textMain} />
+          <Text style={[styles.filterText, openOnly && { color: colors.success }]}>Open now</Text>
+        </TouchableOpacity>
+        {CATEGORIES.map((cat) => {
+          const on = activeCategory === cat;
+          return (
+            <TouchableOpacity key={cat} style={[styles.filterChip, on && styles.filterChipActive]} onPress={() => { tap(); setActiveCategory(cat); }}>
+              <Text style={[styles.filterText, on && { color: colors.onPrimary }]}>{cat}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+
+      <Text style={styles.listTitle}>
+        {loading ? 'Stores near you' : `${openCount} ${openCount === 1 ? 'store' : 'stores'} open now`}
+      </Text>
+    </View>
+  );
+
   return (
     <View style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <View style={{ flex: 1, marginRight: 12 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 2 }}>
-            <Ionicons name="location-sharp" size={12} color={colors.primary} style={{ marginRight: 4 }} />
-            <Text style={styles.headerLabel}>DELIVERING TO</Text>
+      {/* Location + search */}
+      <View style={[styles.top, { paddingTop: insets.top + 10 }]}>
+        <View style={styles.locRow}>
+          <Ionicons name="location" size={22} color={colors.primary} />
+          <View style={{ flex: 1 }}>
+            {isEditingAddress ? (
+              <TextInput
+                style={styles.addressInput}
+                value={address}
+                onChangeText={setAddress}
+                autoFocus
+                onBlur={saveAddress}
+                onSubmitEditing={saveAddress}
+                returnKeyType="done"
+              />
+            ) : (
+              <TouchableOpacity onPress={() => setIsEditingAddress(true)} style={styles.addressBtn} accessibilityLabel="Change delivery address">
+                <Text style={styles.address} numberOfLines={1}>{address}</Text>
+                <Ionicons name="chevron-down" size={16} color={colors.textMain} />
+              </TouchableOpacity>
+            )}
+            <Text style={styles.college} numberOfLines={1}>{activeCollegeName}</Text>
           </View>
-          {isEditingAddress ? (
-            <TextInput
-              style={[styles.headerAddress, { borderBottomWidth: 1, borderBottomColor: colors.primary, padding: 0 }]}
-              value={address}
-              onChangeText={setAddress}
-              autoFocus
-              onBlur={() => {
-                setIsEditingAddress(false);
-                AsyncStorage.setItem('userAddress', address);
-              }}
-              onSubmitEditing={() => {
-                setIsEditingAddress(false);
-                AsyncStorage.setItem('userAddress', address);
-              }}
-            />
-          ) : (
-            <TouchableOpacity onPress={() => setIsEditingAddress(true)} style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Text style={styles.headerAddress} numberOfLines={1}>{address}</Text>
-              <Ionicons name="pencil" size={13} color={colors.textMuted} style={{ marginLeft: 6 }} />
-            </TouchableOpacity>
-          )}
-          <Text style={styles.headerCollege} numberOfLines={1}>{activeCollegeName}</Text>
+          <TouchableOpacity style={styles.avatar} onPress={() => navigation.navigate('Profile')} accessibilityLabel="Profile">
+            <Text style={styles.avatarText}>{(firstName || 'Z').charAt(0).toUpperCase()}</Text>
+          </TouchableOpacity>
         </View>
-        <TouchableOpacity
-          style={styles.profileBtn}
-          onPress={() => {
-            try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
-            navigation.navigate('Profile');
-          }}
-        >
-          <Ionicons name="person" size={18} color="#FFF" />
+        <TouchableOpacity style={styles.search} activeOpacity={0.9} onPress={() => openSearch()} accessibilityRole="search">
+          <Ionicons name="search" size={20} color={colors.primaryDark} />
+          <Text style={styles.searchPlaceholder}>Search "cold coffee"</Text>
         </TouchableOpacity>
       </View>
 
       <FlatList
-        data={filteredStores}
+        data={loading ? [] : visibleStores}
         keyExtractor={(item) => item.id || item._id || item.name}
         renderItem={renderStoreCard}
-        contentContainerStyle={{ padding: spacing.xl, paddingBottom: 100 }}
+        ListHeaderComponent={header}
+        contentContainerStyle={{ paddingTop: 14, paddingBottom: 120 }}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => {
-              try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); } catch {}
-              onRefresh();
-            }}
-            tintColor={colors.primary}
-          />
-        }
-        ListHeaderComponent={
-          <>
-            {renderBannerCarousel()}
-
-            {/* Search */}
-            <View style={styles.searchBar}>
-              <Ionicons name="search" size={18} color={colors.textMuted} style={{ marginRight: 8 }} />
-              <TextInput
-                style={styles.searchInput}
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                placeholder="Search dishes (Maggi, Coffee...) or stores"
-                placeholderTextColor={colors.textMuted}
-                returnKeyType="search"
-              />
-              {searchQuery.length > 0 && (
-                <TouchableOpacity
-                  onPress={() => {
-                    try { Haptics.selectionAsync(); } catch {}
-                    setSearchQuery('');
-                  }}
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                  style={{ padding: 2 }}
-                >
-                  <Ionicons name="close-circle" size={18} color={colors.textMuted} />
-                </TouchableOpacity>
-              )}
-            </View>
-
-            {/* Popular Campus Craving Chips */}
-            <View style={styles.cravingsRow}>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 6 }}>
-                {POPULAR_CRAVINGS.map((craving) => {
-                  const isSelected = searchQuery.trim().toLowerCase() === craving.toLowerCase();
-                  return (
-                    <TouchableOpacity
-                      key={craving}
-                      style={[styles.cravingChip, isSelected && styles.cravingChipActive]}
-                      onPress={() => {
-                        try { Haptics.selectionAsync(); } catch {}
-                        setSearchQuery(isSelected ? '' : craving);
-                      }}
-                      activeOpacity={0.8}
-                    >
-                      <Ionicons
-                        name={isSelected ? "checkmark-circle" : "restaurant-outline"}
-                        size={12}
-                        color={isSelected ? '#131E3A' : colors.primary}
-                        style={{ marginRight: 4 }}
-                      />
-                      <Text style={[styles.cravingText, isSelected && styles.cravingTextActive]}>
-                        {craving}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            </View>
-
-            {/* Categories */}
-            <Text style={styles.sectionTitle}>Categories</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: spacing.xxl }}>
-              {CATEGORIES.map((cat) => (
-                <TouchableOpacity
-                  key={cat}
-                  style={[styles.categoryChip, activeCategory === cat && styles.categoryChipActive]}
-                  onPress={() => {
-                    try { Haptics.selectionAsync(); } catch {}
-                    setActiveCategory(cat);
-                  }}
-                >
-                  <Text style={[styles.categoryText, activeCategory === cat && styles.categoryTextActive]}>
-                    {cat}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-
-            <Text style={styles.sectionTitle}>
-              {searchQuery.trim()
-                ? `Results for "${searchQuery.trim()}"`
-                : 'Restaurants near you'}
-            </Text>
-          </>
+          <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); fetchData(false); }} tintColor={colors.primary} />
         }
         ListEmptyComponent={
           loading ? (
-            <View style={{ paddingTop: 8 }}>
-              <StoreCardSkeleton />
+            <View style={{ paddingHorizontal: 16 }}>
               <StoreCardSkeleton />
               <StoreCardSkeleton />
             </View>
           ) : (
-            <View style={styles.emptyState}>
-              <Ionicons
-                name={searchQuery.trim() ? "search-outline" : "restaurant-outline"}
-                size={48}
-                color={colors.textMuted}
-                style={{ marginBottom: 12 }}
-              />
-              <Text style={styles.emptyTitle}>
-                {searchQuery.trim() ? `No results for "${searchQuery.trim()}"` : 'No matches found'}
-              </Text>
-              <Text style={styles.emptyText}>
-                {searchQuery.trim()
-                  ? 'No campus stores are serving this dish right now. Try searching for "Maggi" or "Coffee".'
-                  : 'Try searching for a different keyword or category.'}
-              </Text>
-              {Boolean(searchQuery.trim() || activeCategory !== 'All') && (
-                <TouchableOpacity
-                  style={styles.clearSearchBtn}
-                  onPress={() => {
-                    try { Haptics.selectionAsync(); } catch {}
-                    setSearchQuery('');
-                    setActiveCategory('All');
-                  }}
-                >
-                  <Text style={styles.clearSearchText}>Clear Search & Filters</Text>
-                </TouchableOpacity>
-              )}
-            </View>
+            <EmptyState
+              icon="storefront-outline"
+              title="No stores match"
+              text={openOnly ? 'No store is open right now with these filters.' : 'Try another category.'}
+              action="Clear filters"
+              onAction={() => { setActiveCategory('All'); setOpenOnly(false); }}
+            />
           )
         }
       />
@@ -436,155 +297,50 @@ const HomeScreen = ({ navigation }: any) => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bgColor },
-  header: {
-    flexDirection: 'row', alignItems: 'center',
-    paddingHorizontal: spacing.xl, paddingTop: 56, paddingBottom: spacing.lg,
-    backgroundColor: 'rgba(19,30,58,0.95)', borderBottomWidth: 1, borderBottomColor: colors.borderColor,
-  },
-  headerLabel: {
-    color: colors.primary, fontWeight: '700', fontSize: 11,
-    letterSpacing: 0.5, marginBottom: 2,
-  },
-  headerAddress: { ...typography.h3, color: colors.textMain },
-  headerCollege: { fontSize: 12, color: colors.textMuted, fontWeight: '500', marginTop: 1 },
-  profileBtn: {
-    width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center',
-    backgroundColor: colors.primaryDark,
-    shadowColor: colors.primary, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 10,
-    elevation: 6,
-  },
+  top: { paddingHorizontal: 16, paddingBottom: 12, gap: 12, backgroundColor: colors.bgColor },
+  locRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  addressBtn: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  address: { fontSize: 17, fontWeight: '800', color: colors.textMain, flexShrink: 1 },
+  addressInput: { fontSize: 17, fontWeight: '800', color: colors.textMain, padding: 0, borderBottomWidth: 1, borderBottomColor: colors.primary },
+  college: { fontSize: 13, color: colors.textMuted, marginTop: 1 },
+  avatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { fontSize: 16, fontWeight: '800', color: colors.onPrimary },
+  search: { height: 48, borderRadius: 14, backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14 },
+  searchPlaceholder: { fontSize: 15, color: '#5B6785', fontWeight: '500' },
 
-  bannerContainer: {
-    marginBottom: spacing.xxl, borderRadius: radius.lg, overflow: 'hidden',
-    shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 6,
-    elevation: 4,
-  },
-  bannerImage: { width: SCREEN_WIDTH - 40, height: BANNER_HEIGHT, borderRadius: radius.lg },
-  dotsRow: { flexDirection: 'row', justifyContent: 'center', gap: 5, marginTop: spacing.sm },
-  dot: { height: 5, borderRadius: 10 },
-  dotActive: { width: 18, backgroundColor: '#fff' },
-  dotInactive: { width: 5, backgroundColor: 'rgba(255,255,255,0.4)' },
+  banner: { width: BANNER_WIDTH, height: BANNER_HEIGHT, borderRadius: 20, backgroundColor: colors.cardBg },
+  dots: { flexDirection: 'row', justifyContent: 'center', gap: 5, marginTop: 10 },
+  dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: colors.borderStrong },
+  dotActive: { width: 18, backgroundColor: colors.primary },
 
-  searchBar: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: colors.cardBg, padding: spacing.md, paddingHorizontal: spacing.lg,
-    borderRadius: radius.md, borderWidth: 1, borderColor: colors.borderColor,
-    marginBottom: spacing.md,
-  },
-  searchInput: { flex: 1, fontSize: 15, color: colors.textMain },
+  mindTitle: { fontSize: 13, fontWeight: '700', color: colors.textMuted, letterSpacing: 1.2, textTransform: 'uppercase', textAlign: 'center', marginBottom: 14, paddingHorizontal: 16 },
+  mindRow: { paddingHorizontal: 16, gap: 14, marginBottom: 20 },
+  mindItem: { alignItems: 'center', gap: 6, width: 64 },
+  mindCircle: { width: 64, height: 64, borderRadius: 32, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' },
+  mindLabel: { fontSize: 13, fontWeight: '600', color: colors.textMain },
 
-  cravingsRow: {
-    marginBottom: spacing.xl,
-  },
-  cravingChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.cardBg,
-    borderColor: colors.borderColor,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: radius.full,
-  },
-  cravingChipActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  cravingText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.textMuted,
-  },
-  cravingTextActive: {
-    color: '#131E3A',
-    fontWeight: '800',
-  },
+  filterRow: { paddingHorizontal: 16, gap: 8, marginBottom: 20 },
+  filterChip: { height: 36, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.cardBg, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  filterChipOn: { borderColor: colors.success, backgroundColor: colors.successGlow },
+  filterChipActive: { backgroundColor: '#FFFFFF', borderColor: '#FFFFFF' },
+  filterText: { fontSize: 13, fontWeight: '700', color: colors.textMain },
 
-  sectionTitle: { ...typography.h3, color: colors.textMain, marginBottom: spacing.lg },
+  listTitle: { fontSize: 18, fontWeight: '800', color: colors.textMain, paddingHorizontal: 16, marginBottom: 12 },
 
-  categoryChip: {
-    paddingHorizontal: 16, paddingVertical: 8, borderRadius: radius.full,
-    backgroundColor: colors.bgColor, marginRight: spacing.sm,
-  },
-  categoryChipActive: { backgroundColor: 'rgba(255,193,7,0.1)' },
-  categoryText: { ...typography.buttonSmall, color: colors.textMuted },
-  categoryTextActive: { color: colors.primary },
-
-  storeCard: {
-    backgroundColor: colors.cardBg, borderRadius: radius.lg,
-    borderWidth: 1, borderColor: colors.borderColor, overflow: 'hidden', marginBottom: spacing.lg,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.3, shadowRadius: 4, elevation: 3,
-  },
-  storeImageContainer: { position: 'relative', height: 160 },
-  storeImage: { width: '100%', height: '100%' },
-  closedOverlay: {
-    ...StyleSheet.absoluteFill, backgroundColor: 'rgba(0,0,0,0.5)',
-    alignItems: 'center', justifyContent: 'center',
-  },
-  closedText: { color: '#fff', fontWeight: '700', fontSize: 20, padding: 8, backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 8 },
-  ratingBadge: {
-    position: 'absolute', top: 12, right: 12,
-    backgroundColor: colors.bgColor, paddingHorizontal: 8, paddingVertical: 4,
-    borderRadius: 8,
-  },
-  ratingText: { fontSize: 14, fontWeight: '600', color: colors.textMain },
-
-  storeInfo: { padding: spacing.lg },
-  storeRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: spacing.sm },
-  storeName: { ...typography.h4, color: colors.textMain, marginRight: spacing.sm },
-  queueRow: { marginTop: 3 },
-  queueText: { fontSize: 11, fontWeight: '700', color: colors.success },
-  queueTextBusy: { color: '#F59E0B' },
-  deliveryTime: { fontSize: 13, color: colors.textMuted, fontWeight: '500' },
-  collegeBadge: { fontSize: 11, color: colors.primary, fontWeight: '700', marginTop: 2 },
-  tagsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  tag: {
-    paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.full,
-    backgroundColor: colors.bgColor,
-  },
-  tagText: { fontSize: 12, fontWeight: '600', color: colors.textMuted },
-
-  dishMatchBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 193, 7, 0.1)',
-    borderColor: 'rgba(255, 193, 7, 0.3)',
-    borderWidth: 1,
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    marginBottom: spacing.sm,
-    alignSelf: 'flex-start',
-    maxWidth: '100%',
-  },
-  dishMatchText: {
-    fontSize: 11,
-    color: colors.primary,
-    fontWeight: '600',
-  },
-  dishMatchNames: {
-    color: colors.textMain,
-    fontWeight: '700',
-  },
-
-  emptyState: { alignItems: 'center', paddingVertical: 40, paddingHorizontal: spacing.lg },
-  emptyTitle: { ...typography.h3, color: colors.textMain, marginBottom: spacing.sm, textAlign: 'center' },
-  emptyText: { fontSize: 14, color: colors.textMuted, textAlign: 'center' },
-  clearSearchBtn: {
-    marginTop: 16,
-    backgroundColor: 'rgba(255, 193, 7, 0.15)',
-    borderColor: colors.primary,
-    borderWidth: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: radius.md,
-  },
-  clearSearchText: {
-    color: colors.primary,
-    fontSize: 13,
-    fontWeight: '700',
-  },
+  storeCard: { marginHorizontal: 16, marginBottom: 18, borderRadius: 20, backgroundColor: colors.cardBg, overflow: 'hidden' },
+  storePhotoWrap: { height: 170 },
+  storePhoto: { width: '100%', height: '100%' },
+  photoFallback: { backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center' },
+  closedOverlay: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(11,19,43,0.7)', alignItems: 'center', justifyContent: 'center' },
+  closedText: { color: '#fff', fontSize: 16, fontWeight: '800' },
+  busyTag: { position: 'absolute', left: 0, bottom: 14, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: colors.offerBlue, paddingLeft: 10, paddingRight: 12, paddingVertical: 6, borderTopRightRadius: 8, borderBottomRightRadius: 8 },
+  busyText: { color: '#fff', fontSize: 13, fontWeight: '800' },
+  storeInfo: { padding: spacing.md + 2, gap: 4 },
+  storeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  storeName: { flex: 1, fontSize: 18, fontWeight: '800', color: colors.textMain },
+  storeTags: { fontSize: 14, color: colors.textMuted },
+  etaRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
+  etaText: { fontSize: 13, fontWeight: '700', color: colors.primary },
 });
 
 export default HomeScreen;
-
