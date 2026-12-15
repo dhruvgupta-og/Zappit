@@ -6,11 +6,27 @@ import { usersApi } from '../api/users';
 import { registerForPushNotificationsAsync } from '../utils/notifications';
 import { User } from '../types';
 
+export type PartnerRole = 'admin' | 'delivery' | 'store_owner';
+export type ProfileStatus = 'idle' | 'loading' | 'ready' | 'error';
+
+/** Maps every spelling of a staff role we have seen to the three dashboards. */
+export const normalizeRole = (raw?: string | null): PartnerRole | null => {
+  const r = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (r === 'admin' || r === 'super_admin') return 'admin';
+  if (['delivery', 'rider', 'delivery_boy', 'deliveryboy', 'delivery_partner', 'driver'].includes(r)) return 'delivery';
+  if (['store_owner', 'store', 'owner', 'vendor', 'shop', 'storeowner'].includes(r)) return 'store_owner';
+  return null;
+};
+
+let fetchSeq = 0;
+
 interface AuthState {
   firebaseUser: FirebaseUser | null;
   profile: User | null;
   isLoading: boolean;
   isInitialized: boolean;
+  /** 'ready' only once the staff role has been read for the signed-in account. */
+  profileStatus: ProfileStatus;
 
   setFirebaseUser: (user: FirebaseUser | null) => void;
   setProfile: (profile: User | null) => void;
@@ -24,6 +40,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   profile: null,
   isLoading: true,
   isInitialized: false,
+  profileStatus: 'idle',
 
   setFirebaseUser: (user) => set({ firebaseUser: user }),
   setProfile: (profile) => set({ profile }),
@@ -31,16 +48,24 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   logout: async () => {
     await auth.signOut();
-    set({ firebaseUser: null, profile: null });
+    fetchSeq++;
+    set({ firebaseUser: null, profile: null, profileStatus: 'idle' });
   },
 
   fetchProfile: async () => {
     const user = auth.currentUser;
     console.log('[AuthStore] fetchProfile called, uid:', user?.uid ?? 'NO USER');
+    const seq = ++fetchSeq;
     if (!user) {
-      set({ profile: null });
+      set({ profile: null, profileStatus: 'idle' });
       return null;
     }
+    // Drop any profile from an earlier account so its dashboard never flashes.
+    set((st) => ({ profileStatus: 'loading', profile: st.profile?.uid === user.uid ? st.profile : null }));
+    const apply = (profile: User | null, profileStatus: ProfileStatus) => {
+      if (seq === fetchSeq && auth.currentUser?.uid === user.uid) set({ profile, profileStatus });
+      return profile;
+    };
     try {
       // First try to fetch standard profile
       let profileData = null;
@@ -53,6 +78,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
 
       // Partner app: always try to merge staff details
+      let staffOk = false;
       try {
         const staffRes = await apiClient.get(`/api/users/me/staff`);
         console.log('[AuthStore] staff raw response:', JSON.stringify(staffRes.data));
@@ -62,13 +88,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             ...(profileData || {}),
             uid: user.uid,
             email: user.email,
-            role: staffData.role,
+            role: normalizeRole(staffData.role) || staffData.role,
             name: staffData.name || profileData?.name || '',
             college_id: staffData.college_id,
             college_name: staffData.college_name,
             store_name: staffData.store_name,
             store_id: staffData.store_id,
           };
+          staffOk = true;
           console.log('[AuthStore] merged profile:', JSON.stringify(profileData));
         } else {
           console.warn('[AuthStore] staff response not success:', JSON.stringify(staffRes.data));
@@ -77,18 +104,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         console.error('[AuthStore] staff fetch error:', e?.message, e?.response?.data);
       }
 
-      if (!profileData) {
-        console.warn('[AuthStore] no profileData, setting null');
-        set({ profile: null });
-        return null;
+      if (!staffOk) {
+        // Without the staff record we cannot know which dashboard to open.
+        console.warn('[AuthStore] staff role unavailable');
+        return apply(profileData, 'error');
       }
 
-      set({ profile: profileData });
-      return profileData;
+      return apply(profileData, 'ready');
     } catch (e: any) {
       console.error('[AuthStore] fetchProfile outer error:', e?.message);
-      set({ profile: null });
-      return null;
+      return apply(null, 'error');
     }
   },
 }));
@@ -99,7 +124,8 @@ export const initAuthListener = () => {
     store.setFirebaseUser(firebaseUser);
 
     if (!firebaseUser) {
-      store.setProfile(null);
+      fetchSeq++;
+      useAuthStore.setState({ profile: null, profileStatus: 'idle' });
       store.setLoading(false);
       useAuthStore.setState({ isInitialized: true });
       return;
