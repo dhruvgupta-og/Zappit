@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator,
-  TextInput, Alert, Animated,
-} from 'react-native';
+import { View, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Animated } from 'react-native';
+import { Text } from '../components/ui/Text';
+import { TextInput } from '../components/ui/TextInput';
 import { useNavigation } from '@react-navigation/native';
 import { WebView } from 'react-native-webview';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -424,8 +423,8 @@ const CheckoutScreen = () => {
         <Animated.View style={{ opacity: fadeAnim, transform: [{ scale: scaleAnim }], alignItems: 'center' }}>
           {animationPhase === 1 && (
             <>
-              <View style={{ width: 100, height: 100, borderRadius: 50, backgroundColor: 'rgba(16,185,129,0.15)', alignItems: 'center', justifyContent: 'center', marginBottom: 20, borderWidth: 3, borderColor: 'rgba(16,185,129,0.4)' }}>
-                <Text style={{ fontSize: 44 }}>✅</Text>
+              <View style={{ width: 100, height: 100, borderRadius: 50, backgroundColor: colors.successGlow, alignItems: 'center', justifyContent: 'center', marginBottom: 20, borderWidth: 3, borderColor: colors.success }}>
+                <Ionicons name="checkmark" size={52} color={colors.success} />
               </View>
               <Text style={{ fontSize: 26, fontWeight: '900', color: colors.textMain, marginBottom: 8 }}>Order Placed!</Text>
               <Text style={{ fontSize: 15, color: colors.textMuted }}>Hang tight...</Text>
@@ -434,15 +433,17 @@ const CheckoutScreen = () => {
 
           {animationPhase === 2 && (
             <>
-              <Text style={{ fontSize: 96, lineHeight: 110 }}>💥</Text>
+              <View style={{ width: 128, height: 128, borderRadius: 64, backgroundColor: colors.primaryGlow, alignItems: 'center', justifyContent: 'center', marginBottom: 8 }}>
+                <Ionicons name="flash" size={84} color={colors.primary} />
+              </View>
               <Text style={{ fontSize: 48, fontWeight: '900', color: colors.primary, fontStyle: 'italic', letterSpacing: 4, textShadowColor: 'rgba(0,0,0,0.3)', textShadowOffset: { width: 2, height: 2 }, textShadowRadius: 4 }}>ZAPP!</Text>
             </>
           )}
 
           {animationPhase === 3 && (
             <>
-              <View style={{ width: 100, height: 100, borderRadius: 50, backgroundColor: colors.primaryDark, alignItems: 'center', justifyContent: 'center', marginBottom: 20 }}>
-                <Text style={{ fontSize: 44 }}>⚡</Text>
+              <View style={{ width: 100, height: 100, borderRadius: 50, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', marginBottom: 20 }}>
+                <Ionicons name="flash" size={48} color={colors.onPrimary} />
               </View>
               <Text style={{ fontSize: 26, fontWeight: '900', color: colors.textMain, marginBottom: 8 }}>Confirmed!</Text>
               <Text style={{ fontSize: 14, color: colors.textMuted }}>Redirecting to tracker...</Text>
@@ -458,19 +459,25 @@ const CheckoutScreen = () => {
   if (paymentSession && paymentHtml) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.bgColor }}>
-        <View style={{ height: insets.top, backgroundColor: '#0F172A' }} />
+        <View style={{ height: insets.top, backgroundColor: colors.navBg }} />
 
         {/* Top Header */}
         <View style={styles.paymentHeader}>
           <TouchableOpacity onPress={handleCancelPayment} style={styles.cancelPaymentBtn}>
-            <Text style={styles.cancelPaymentText}>✕ Cancel</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Ionicons name="close" size={14} color={colors.errorText} />
+              <Text style={styles.cancelPaymentText}>Cancel</Text>
+            </View>
           </TouchableOpacity>
           <View style={{ alignItems: 'center' }}>
             <Text style={styles.paymentHeaderLabel}>AMOUNT TO PAY</Text>
             <Text style={styles.paymentHeaderAmount}>₹{paymentSession.totalToPay}</Text>
           </View>
           <View style={styles.secureBadge}>
-            <Text style={styles.secureBadgeText}>🔒 SECURE</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Ionicons name="lock-closed" size={11} color={colors.success} />
+              <Text style={styles.secureBadgeText}>SECURE</Text>
+            </View>
           </View>
         </View>
 
@@ -520,13 +527,13 @@ const CheckoutScreen = () => {
           <Ionicons name="arrow-back" size={20} color={colors.textMain} />
         </TouchableOpacity>
         <Text style={styles.title}>Checkout</Text>
-        <View style={{ width: 32 }} />
+        <View style={{ width: 38 }} />
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: spacing.xl, paddingBottom: 120 }}>
         {/* Delivery Address */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Delivery Address</Text>
+          <View style={styles.cardHead}><Ionicons name="location" size={16} color={colors.primary} /><Text style={styles.cardTitle}>Deliver to</Text></View>
           
           {collegeDetails?.blocks && collegeDetails.blocks.length > 0 ? (
             <>
@@ -541,9 +548,9 @@ const CheckoutScreen = () => {
                     }}
                     style={{
                       paddingHorizontal: 16, paddingVertical: 10,
-                      borderRadius: radius.md, borderWidth: 1,
+                      borderRadius: radius.full, borderWidth: 1,
                       borderColor: selectedBlock?.name === b.name ? colors.primary : colors.borderColor,
-                      backgroundColor: selectedBlock?.name === b.name ? 'rgba(255,193,7,0.1)' : colors.bgColor,
+                      backgroundColor: selectedBlock?.name === b.name ? colors.primaryGlow : colors.raised,
                       marginRight: 8,
                     }}
                   >
@@ -585,7 +592,7 @@ const CheckoutScreen = () => {
 
         {/* Additional Note */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Additional Note</Text>
+          <View style={styles.cardHead}><Ionicons name="create-outline" size={16} color={colors.primary} /><Text style={styles.cardTitle}>Note for the kitchen</Text></View>
           <View style={styles.inputWrapper}>
             <Ionicons name="document-text-outline" size={18} color={colors.textMuted} style={{ marginRight: 8 }} />
             <TextInput
@@ -601,7 +608,7 @@ const CheckoutScreen = () => {
 
         {/* Coupon */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Offers & Coupons</Text>
+          <View style={styles.cardHead}><Ionicons name="pricetag" size={16} color={colors.offerBlue} /><Text style={styles.cardTitle}>Offers and coupons</Text></View>
           {!appliedCoupon ? (
             <>
               <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -624,16 +631,17 @@ const CheckoutScreen = () => {
                   }}
                   disabled={applying}
                 >
-                  {applying ? <ActivityIndicator color="#fff" /> : <Text style={styles.applyBtnText}>Apply</Text>}
+                  {applying ? <ActivityIndicator color={colors.onPrimary} /> : <Text style={styles.applyBtnText}>Apply</Text>}
                 </TouchableOpacity>
               </View>
               {couponError ? <Text style={styles.errorText}>{couponError}</Text> : null}
             </>
           ) : (
             <View style={styles.appliedCouponBox}>
-              <View>
-                <Text style={styles.appliedCode}>{appliedCoupon.code} Applied!</Text>
-                <Text style={styles.appliedDesc}>{appliedCoupon.discount_percent}% Discount</Text>
+              <Ionicons name="checkmark-circle" size={22} color={colors.success} style={{ marginRight: 10 }} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.appliedCode}>{appliedCoupon.code} applied</Text>
+                <Text style={styles.appliedDesc}>You save ₹{discount} ({appliedCoupon.discount_percent}% off)</Text>
               </View>
               <TouchableOpacity onPress={() => setAppliedCoupon(null)}>
                 <Text style={styles.removeText}>Remove</Text>
@@ -644,7 +652,7 @@ const CheckoutScreen = () => {
 
         {/* Bill Summary */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Bill Summary</Text>
+          <View style={styles.cardHead}><Ionicons name="receipt-outline" size={16} color={colors.primary} /><Text style={styles.cardTitle}>Bill details</Text></View>
           <View style={styles.billRow}>
             <Text style={styles.billText}>Item Total</Text>
             <Text style={styles.billText}>₹{cartTotal}</Text>
@@ -684,11 +692,11 @@ const CheckoutScreen = () => {
           disabled={processing}
         >
           {processing ? (
-            <ActivityIndicator color="#fff" />
+            <ActivityIndicator color={colors.onPrimary} />
           ) : (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={styles.payBtnText}>Pay Securely</Text>
-              <Ionicons name="shield-checkmark-outline" size={16} color="#FFF" />
+              <Text style={styles.payBtnText}>Pay securely</Text>
+              <Ionicons name="shield-checkmark" size={16} color={colors.onPrimary} />
             </View>
           )}
         </TouchableOpacity>
@@ -701,109 +709,81 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bgColor },
   header: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: spacing.xl, paddingVertical: spacing.md,
-    borderBottomWidth: 1, borderBottomColor: colors.borderColor,
+    paddingHorizontal: spacing.lg, paddingVertical: spacing.md,
   },
-  backBtn: { padding: 4 },
+  backBtn: {
+    width: 38, height: 38, borderRadius: 19, backgroundColor: colors.raised,
+    alignItems: 'center', justifyContent: 'center',
+  },
   title: { ...typography.h3, color: colors.textMain },
 
   card: {
-    backgroundColor: colors.cardBg, padding: spacing.lg, borderRadius: radius.md,
-    marginBottom: spacing.lg, borderWidth: 1, borderColor: colors.borderColor,
+    backgroundColor: colors.cardBg, padding: spacing.lg, borderRadius: radius.lg,
+    marginBottom: spacing.md, borderWidth: 1, borderColor: colors.borderColor,
   },
-  cardTitle: { fontSize: 16, fontWeight: '700', color: colors.textMain, marginBottom: spacing.md },
+  cardHead: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: spacing.md },
+  cardTitle: { fontSize: 15, fontWeight: '700', color: colors.textMain },
   inputWrapper: {
     flexDirection: 'row', alignItems: 'center',
-    backgroundColor: colors.bgColor, borderRadius: radius.md,
+    backgroundColor: colors.raised, borderRadius: radius.md,
     borderWidth: 1, borderColor: colors.borderColor, paddingHorizontal: spacing.md,
   },
   input: { flex: 1, paddingVertical: 12, color: colors.textMain, fontSize: 15 },
 
   applyBtn: {
-    backgroundColor: colors.primaryDark, borderRadius: radius.md,
+    backgroundColor: colors.primary, borderRadius: radius.md,
     paddingHorizontal: spacing.lg, justifyContent: 'center', alignItems: 'center',
   },
-  applyBtnText: { color: '#fff', fontWeight: '700' },
-  errorText: { color: colors.error, fontSize: 12, marginTop: 8, fontWeight: '600' },
+  applyBtnText: { color: colors.onPrimary, fontWeight: '700' },
+  errorText: { color: colors.errorText, fontSize: 12, marginTop: 8, fontWeight: '600' },
 
   appliedCouponBox: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    backgroundColor: 'rgba(16, 185, 129, 0.1)', padding: spacing.md, borderRadius: radius.md,
-    borderWidth: 1, borderColor: 'rgba(16, 185, 129, 0.3)',
+    flexDirection: 'row', alignItems: 'center',
+    backgroundColor: colors.successGlow, padding: spacing.md, borderRadius: radius.md,
+    borderWidth: 1, borderColor: 'rgba(52,211,153,0.35)',
   },
-  appliedCode: { color: colors.primary, fontWeight: '800', fontSize: 14 },
+  appliedCode: { color: colors.textMain, fontWeight: '800', fontSize: 14 },
   appliedDesc: { color: colors.success, fontSize: 12, fontWeight: '600', marginTop: 2 },
-  removeText: { color: colors.error, fontWeight: '700', fontSize: 13 },
+  removeText: { color: colors.errorText, fontWeight: '700', fontSize: 13 },
 
   billRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: spacing.sm },
   billText: { fontSize: 14, color: colors.textMuted },
   discountText: { fontSize: 14, color: colors.success, fontWeight: '600' },
-  divider: { height: 1, backgroundColor: colors.borderColor, marginVertical: spacing.md },
+  divider: { height: 1, backgroundColor: colors.divider, marginVertical: spacing.md },
   totalText: { fontSize: 16, fontWeight: '700', color: colors.textMain },
-  totalAmount: { fontSize: 18, fontWeight: '800', color: colors.primary },
+  totalAmount: { fontSize: 18, fontWeight: '800', color: colors.textMain },
 
   footer: {
     position: 'absolute', bottom: 0, left: 0, right: 0,
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    backgroundColor: colors.cardBg, padding: spacing.xl,
-    borderTopWidth: 1, borderTopColor: colors.borderColor,
+    backgroundColor: colors.navBg, paddingHorizontal: spacing.xl, paddingTop: spacing.lg,
+    borderTopWidth: 1, borderTopColor: colors.divider,
   },
-  footerLabel: { fontSize: 11, fontWeight: '700', color: colors.textMuted, marginBottom: 2 },
-  footerTotal: { fontSize: 20, fontWeight: '800', color: colors.textMain },
+  footerLabel: { fontSize: 11, fontWeight: '700', color: colors.textSubtle, letterSpacing: 0.6, marginBottom: 2 },
+  footerTotal: { fontSize: 22, fontWeight: '800', color: colors.textMain },
   payBtn: {
-    backgroundColor: colors.primaryDark, borderRadius: radius.md,
-    paddingHorizontal: 24, paddingVertical: 14,
+    backgroundColor: colors.primary, borderRadius: radius.lg,
+    paddingHorizontal: 26, paddingVertical: 15,
   },
-  payBtnText: { color: '#fff', fontWeight: '700', fontSize: 16 },
+  payBtnText: { color: colors.onPrimary, fontWeight: '800', fontSize: 16 },
 
-  // Unified Payment Header & Switcher Styles
   paymentHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: '#0F172A',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.borderColor,
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    backgroundColor: colors.navBg, paddingHorizontal: 16, paddingVertical: 12,
+    borderBottomWidth: 1, borderBottomColor: colors.divider,
   },
   cancelPaymentBtn: {
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 8,
-    backgroundColor: 'rgba(239, 68, 68, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.3)',
+    paddingVertical: 6, paddingHorizontal: 10, borderRadius: radius.full,
+    backgroundColor: colors.errorGlow,
   },
-  cancelPaymentText: {
-    color: '#EF4444',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  paymentHeaderLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: colors.textMuted,
-    letterSpacing: 0.5,
-  },
-  paymentHeaderAmount: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: colors.primary,
-  },
+  cancelPaymentText: { color: colors.errorText, fontSize: 13, fontWeight: '700' },
+  paymentHeaderLabel: { fontSize: 10, fontWeight: '700', color: colors.textSubtle, letterSpacing: 0.6 },
+  paymentHeaderAmount: { fontSize: 18, fontWeight: '800', color: colors.primary },
   secureBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    backgroundColor: 'rgba(16, 185, 129, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.3)',
+    paddingHorizontal: 8, paddingVertical: 4, borderRadius: radius.full,
+    backgroundColor: colors.successGlow,
   },
-  secureBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: colors.success,
-  },
+  secureBadgeText: { fontSize: 10, fontWeight: '800', color: colors.success },
 });
 
 export default CheckoutScreen;

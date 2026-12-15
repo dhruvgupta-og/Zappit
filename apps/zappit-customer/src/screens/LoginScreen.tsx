@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
-import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator,
-  KeyboardAvoidingView, Platform, ScrollView, Image, Linking,
-} from 'react-native';
+import { View, TouchableOpacity, StyleSheet, ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Image, Linking } from 'react-native';
+import { Text } from '../components/ui/Text';
+import { TextInput } from '../components/ui/TextInput';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import {
@@ -146,7 +145,7 @@ const LoginScreen = ({ navigation }: any) => {
         {/* Logo */}
         <View style={styles.logoContainer}>
           <View style={styles.logoBadge}>
-            <Text style={styles.logoIcon}>⚡</Text>
+            <Ionicons name="flash" size={22} color={colors.primary} style={{ marginRight: 6 }} />
             <Text style={styles.logoText}>Zappit</Text>
           </View>
           <Text style={styles.title}>Welcome to Zappit</Text>
@@ -385,7 +384,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.errorGlow, borderWidth: 1, borderColor: 'rgba(239,68,68,0.3)',
     borderRadius: 10, padding: spacing.md, marginBottom: spacing.lg,
   },
-  errorText: { color: '#FCA5A5', fontSize: 14, fontWeight: '500' },
+  errorText: { color: colors.errorText, fontSize: 14, fontWeight: '500' },
 
   label: {
     ...typography.label, color: colors.textMuted, marginBottom: 6,

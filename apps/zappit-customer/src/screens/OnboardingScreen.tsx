@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator,
-  KeyboardAvoidingView, Platform, ScrollView,
-} from 'react-native';
+import { View, TouchableOpacity, StyleSheet, ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
+import { Text } from '../components/ui/Text';
+import { TextInput } from '../components/ui/TextInput';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import {
@@ -141,7 +140,10 @@ const OnboardingScreen = ({ navigation }: any) => {
         {/* Header */}
         <View style={styles.header}>
           <View style={styles.logoBadge}>
-            <Text style={styles.logoText}>⚡ Zappit</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Ionicons name="flash" size={20} color={colors.primary} />
+              <Text style={styles.logoText}>Zappit</Text>
+            </View>
           </View>
           <Text style={styles.title}>
             {step === 0 ? 'Complete Your Profile' : 'Set Your Password'}
@@ -160,8 +162,8 @@ const OnboardingScreen = ({ navigation }: any) => {
                 i < step && styles.stepDone,
                 i === step && styles.stepActive,
               ]}>
-                <Text style={[styles.stepNumber, (i <= step) && { color: '#fff' }]}>
-                  {i < step ? '✓' : i + 1}
+                <Text style={[styles.stepNumber, (i <= step) && { color: colors.onPrimary }]}>
+                  {i < step ? <Ionicons name="checkmark" size={14} color={colors.onPrimary} /> : i + 1}
                 </Text>
               </View>
               <Text style={[
@@ -178,7 +180,10 @@ const OnboardingScreen = ({ navigation }: any) => {
         <View style={styles.card}>
           {error ? (
             <View style={styles.errorBox}>
-              <Text style={styles.errorText}>⚠️ {error}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Ionicons name="alert-circle" size={16} color={colors.errorText} />
+                <Text style={[styles.errorText, { flex: 1 }]}>{error}</Text>
+              </View>
             </View>
           ) : null}
 
@@ -186,7 +191,7 @@ const OnboardingScreen = ({ navigation }: any) => {
             <>
               <Text style={styles.label}>Full Name</Text>
               <View style={styles.inputWrapper}>
-                <Text style={styles.inputIcon}>👤</Text>
+                <Ionicons name="person-outline" size={18} color={colors.textMuted} style={styles.inputIcon} />
                 <TextInput
                   style={styles.input} value={name} onChangeText={setName}
                   placeholder="e.g. Dhruv Sharma" placeholderTextColor={colors.textMuted}
@@ -195,14 +200,14 @@ const OnboardingScreen = ({ navigation }: any) => {
 
               <Text style={[styles.label, { marginTop: spacing.lg }]}>Phone Number</Text>
               <View style={styles.inputWrapper}>
-                <Text style={styles.inputIcon}>📱</Text>
+                <Ionicons name="call-outline" size={18} color={colors.textMuted} style={styles.inputIcon} />
                 <TextInput
                   style={styles.input} value={phone}
                   onChangeText={(t) => setPhone(t.replace(/\D/g, '').slice(0, 10))}
                   placeholder="10-digit mobile number" placeholderTextColor={colors.textMuted}
                   keyboardType="phone-pad" maxLength={10}
                 />
-                {phone.length === 10 && <Text style={{ color: colors.success, fontSize: 16 }}>✓</Text>}
+                {phone.length === 10 && <Ionicons name="checkmark-circle" size={18} color={colors.success} />}
               </View>
 
               <Text style={[styles.label, { marginTop: spacing.lg }]}>College / University</Text>
@@ -346,7 +351,7 @@ const styles = StyleSheet.create({
   },
   stepDone: { backgroundColor: colors.success },
   stepActive: { backgroundColor: colors.primaryDark },
-  stepNumber: { fontSize: 13, fontWeight: '700', color: '#6B7280' },
+  stepNumber: { fontSize: 13, fontWeight: '700', color: colors.textSubtle },
   stepLabel: { fontSize: 12, fontWeight: '600', color: colors.textMuted },
   stepLine: { width: 20, height: 2, backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 1, marginHorizontal: 4 },
 
@@ -359,7 +364,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.errorGlow, borderWidth: 1, borderColor: 'rgba(239,68,68,0.3)',
     borderRadius: 10, padding: spacing.md, marginBottom: spacing.lg,
   },
-  errorText: { color: '#FCA5A5', fontSize: 14, fontWeight: '500' },
+  errorText: { color: colors.errorText, fontSize: 14, fontWeight: '500' },
   infoBox: {
     backgroundColor: 'rgba(255,193,7,0.08)', borderWidth: 1, borderColor: 'rgba(255,193,7,0.2)',
     borderRadius: 10, padding: spacing.md, marginBottom: spacing.lg,
@@ -371,7 +376,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.04)', borderRadius: radius.md,
     borderWidth: 1.5, borderColor: colors.borderColor, paddingHorizontal: spacing.md,
   },
-  inputIcon: { fontSize: 16, marginRight: spacing.sm },
+  inputIcon: { marginRight: spacing.sm },
   input: { flex: 1, paddingVertical: 13, fontSize: 16, color: colors.textMain },
   collegeChip: {
     paddingHorizontal: 16, paddingVertical: 10, borderRadius: radius.full,

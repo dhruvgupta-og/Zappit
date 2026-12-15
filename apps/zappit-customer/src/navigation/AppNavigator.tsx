@@ -1,15 +1,17 @@
 import React, { useEffect } from 'react';
-import { View, ActivityIndicator, Text, StyleSheet } from 'react-native';
+import { View, ActivityIndicator, StyleSheet } from 'react-native';
+import { Text } from '../components/ui/Text';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { Feather } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAuthStore, initAuthListener } from '../store/authStore';
 import { useCartStore } from '../store/cartStore';
 import { colors } from '../theme/colors';
+import { fonts } from '../theme/typography';
 import { FloatingActiveOrderBar } from '../components/FloatingActiveOrderBar';
 
 // Screens
@@ -21,6 +23,7 @@ import CartScreen from '../screens/CartScreen';
 import CheckoutScreen from '../screens/CheckoutScreen';
 import OrderTrackerScreen from '../screens/OrderTrackerScreen';
 import OrdersScreen from '../screens/OrdersScreen';
+import SearchScreen from '../screens/SearchScreen';
 import ProfileScreen from '../screens/ProfileScreen';
 import MaintenanceScreen from '../screens/MaintenanceScreen';
 import UpdateRequiredScreen from '../screens/UpdateRequiredScreen';
@@ -48,7 +51,7 @@ const CartTabIcon = ({ color, size }: { color: string; size: number }) => {
   const cartCount = useCartStore((s) => s.getCartCount());
   return (
     <View style={{ position: 'relative' }}>
-      <Feather name="shopping-cart" size={size} color={color} />
+      <Ionicons name="bag-handle-outline" size={size} color={color} />
       {cartCount > 0 && (
         <View style={styles.badge}>
           <Text style={styles.badgeText}>{cartCount > 99 ? '99+' : cartCount}</Text>
@@ -74,8 +77,8 @@ const MainTabs = () => {
         screenOptions={{
           headerShown: false,
           tabBarStyle: {
-            backgroundColor: colors.cardBg,
-            borderTopColor: colors.borderColor,
+            backgroundColor: colors.navBg,
+            borderTopColor: colors.divider,
             borderTopWidth: 1,
             paddingTop: 8,
             paddingBottom: bottomInset > 0 ? bottomInset + 4 : 8,
@@ -84,8 +87,8 @@ const MainTabs = () => {
           tabBarActiveTintColor: colors.primary,
           tabBarInactiveTintColor: colors.textMuted,
           tabBarLabelStyle: {
-            fontSize: 11,
-            fontWeight: '600',
+            fontSize: 12,
+            fontFamily: fonts.semibold,
             marginTop: 2,
           },
         }}
@@ -94,8 +97,8 @@ const MainTabs = () => {
           name="Home"
           component={HomeScreen}
           options={{
-            tabBarIcon: ({ color, size }) => (
-              <Feather name="home" size={size} color={color} />
+            tabBarIcon: ({ color, size, focused }) => (
+              <Ionicons name={focused ? 'flash' : 'flash-outline'} size={size} color={color} />
             ),
           }}
         />
@@ -112,8 +115,8 @@ const MainTabs = () => {
           name="Orders"
           component={OrdersScreen}
           options={{
-            tabBarIcon: ({ color, size }) => (
-              <Feather name="shopping-bag" size={size} color={color} />
+            tabBarIcon: ({ color, size, focused }) => (
+              <Ionicons name={focused ? 'receipt' : 'receipt-outline'} size={size} color={color} />
             ),
           }}
         />
@@ -121,8 +124,8 @@ const MainTabs = () => {
           name="Profile"
           component={ProfileScreen}
           options={{
-            tabBarIcon: ({ color, size }) => (
-              <Feather name="user" size={size} color={color} />
+            tabBarIcon: ({ color, size, focused }) => (
+              <Ionicons name={focused ? 'person' : 'person-outline'} size={size} color={color} />
             ),
           }}
         />
@@ -214,6 +217,7 @@ const AppNavigator = () => {
           <>
             <Stack.Screen name="Main" component={MainTabs} />
             <Stack.Screen name="StoreDetail" component={StoreDetailScreen} />
+            <Stack.Screen name="Search" component={SearchScreen} options={{ animation: 'fade' }} />
             <Stack.Screen name="CartStack" component={CartScreen} />
             <Stack.Screen name="Checkout" component={CheckoutScreen} />
             <Stack.Screen name="OrderTracker" component={OrderTrackerScreen} />
@@ -237,10 +241,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 3,
     borderWidth: 2,
-    borderColor: colors.cardBg,
+    borderColor: colors.navBg,
   },
   badgeText: {
-    color: '#fff',
+    color: colors.onPrimary,
     fontSize: 10,
     fontWeight: '800',
     lineHeight: 13,

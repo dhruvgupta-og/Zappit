@@ -27,6 +27,108 @@ async function getCachedActiveKitchenCounts(prisma: any): Promise<Record<string,
   return activeCountsByStore;
 }
 
+// Number of customer ratings per store, cached for 60 seconds. Stores start with a
+// default rating of 4.0, so the apps show a rating only once real ratings exist.
+async function getCachedRatingCounts(prisma: any): Promise<Record<string, number>> {
+  const cacheKey = 'store_rating_counts';
+  const cached = getCached<Record<string, number>>(cacheKey);
+  if (cached) return cached;
+  const rated = await prisma.order.findMany({
+    where: { rating: { not: null } },
+    select: { storeId: true },
+  });
+  const counts: Record<string, number> = {};
+  for (const r of rated) counts[r.storeId] = (counts[r.storeId] || 0) + 1;
+  setCached(cacheKey, counts, 60000);
+  return counts;
+}
+
+// Most-ordered dishes in a college over the last 7 days, cached for 10 minutes
+async function getTrendingDishes(prisma: any, collegeId: string): Promise<string[]> {
+  const cacheKey = `trending_${collegeId}`;
+  const cached = getCached<string[]>(cacheKey);
+  if (cached) return cached;
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const where: any = {
+    createdAt: { gte: since },
+    paymentStatus: { in: ['paid', 'completed'] },
+    orderStatus: { notIn: ['cancelled', 'pending'] },
+  };
+  if (collegeId !== 'all') where.collegeId = collegeId;
+  const recent = await prisma.order.findMany({ where, select: { items: true } });
+  const counts: Record<string, { name: string; qty: number }> = {};
+  for (const o of recent) {
+    try {
+      for (const it of JSON.parse(o.items || '[]')) {
+        const name = String(it.name || '').trim();
+        if (!name) continue;
+        const k = name.toLowerCase();
+        if (!counts[k]) counts[k] = { name, qty: 0 };
+        counts[k].qty += Number(it.qty) || 1;
+      }
+    } catch {}
+  }
+  const top = Object.values(counts).sort((a, b) => b.qty - a.qty).slice(0, 6).map((x) => x.name);
+  setCached(cacheKey, top, 10 * 60 * 1000);
+  return top;
+}
+
+// GET /api/stores/search?q=&college_id=  Dishes and stores matching the text, plus trending dishes
+stores.get('/search', async (c) => {
+  try {
+    const q = (c.req.query('q') || '').trim().slice(0, 60);
+    const collegeId = c.req.query('college_id') || 'all';
+    const prisma = getPrisma(c.env.DB);
+    const trending = await getTrendingDishes(prisma, collegeId);
+    if (q.length < 2) return c.json({ success: true, query: q, dishes: [], stores: [], trending });
+
+    const storeWhere: any = collegeId !== 'all' ? { collegeId } : {};
+    const [items, storeHits] = await Promise.all([
+      prisma.menuItem.findMany({
+        where: { name: { contains: q }, store: storeWhere },
+        include: { store: { select: { id: true, name: true, isOpen: true, deliveryTimeMins: true } } },
+        take: 40,
+      }),
+      prisma.store.findMany({
+        where: { ...storeWhere, name: { contains: q } },
+        select: { id: true, name: true, image: true, isOpen: true, deliveryTimeMins: true },
+        take: 10,
+      }),
+    ]);
+
+    const ql = q.toLowerCase();
+    const dishes = items
+      .map((m: any) => ({
+        id: m.id,
+        name: m.name,
+        price: m.price,
+        isVeg: m.isVeg,
+        image: m.image,
+        is_available: m.isAvailable,
+        store_id: m.storeId,
+        store_name: m.store?.name,
+        store_open: m.store?.isOpen,
+        delivery_time_mins: m.store?.deliveryTimeMins,
+      }))
+      // Open stores and available dishes first, then names that start with the text
+      .sort((a: any, b: any) =>
+        Number(b.store_open && b.is_available) - Number(a.store_open && a.is_available) ||
+        Number(b.name.toLowerCase().startsWith(ql)) - Number(a.name.toLowerCase().startsWith(ql)) ||
+        a.price - b.price)
+      .slice(0, 25);
+
+    return c.json({
+      success: true,
+      query: q,
+      dishes,
+      stores: storeHits.map((s: any) => ({ id: s.id, name: s.name, image: s.image, is_open: s.isOpen, delivery_time_mins: s.deliveryTimeMins })),
+      trending,
+    });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
 // GET /api/stores
 stores.get('/', async (c) => {
   try {
@@ -47,7 +149,7 @@ stores.get('/', async (c) => {
       where.collegeId = collegeId;
     }
 
-    const [allStores, activeCountsByStore] = await Promise.all([
+    const [allStores, activeCountsByStore, ratingCounts] = await Promise.all([
       prisma.store.findMany({
         where,
         include: {
@@ -57,6 +159,7 @@ stores.get('/', async (c) => {
         },
       }),
       getCachedActiveKitchenCounts(prisma),
+      getCachedRatingCounts(prisma),
     ]);
 
     const storesWithSearchInfo = allStores.map((s) => ({
@@ -66,6 +169,7 @@ stores.get('/', async (c) => {
       description: s.description,
       image: s.image,
       rating: s.rating,
+      rating_count: ratingCounts[s.id] || 0,
       delivery_time_mins: s.deliveryTimeMins,
       is_open: s.isOpen,
       tags: JSON.parse(s.tags || '[]'),
@@ -189,7 +293,10 @@ stores.get('/:id', async (c) => {
       return c.json({ success: false, message: 'Store not found' }, 404);
     }
 
-    const activeCountsByStore = await getCachedActiveKitchenCounts(prisma);
+    const [activeCountsByStore, ratingCounts] = await Promise.all([
+      getCachedActiveKitchenCounts(prisma),
+      getCachedRatingCounts(prisma),
+    ]);
     const activeOrdersCount = activeCountsByStore[store.id] || 0;
 
     const responseData = {
@@ -200,6 +307,7 @@ stores.get('/:id', async (c) => {
         description: store.description,
         image: store.image,
         rating: store.rating,
+        rating_count: ratingCounts[store.id] || 0,
         delivery_time_mins: store.deliveryTimeMins,
         is_open: store.isOpen,
         active_orders_count: activeOrdersCount,

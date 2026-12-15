@@ -1,6 +1,13 @@
 import { apiClient } from './client';
 import { Order } from '../types';
 
+export type RiderInfo = {
+  name: string;
+  phone: string | null;
+  picked_up_at?: string;
+  location: { lat: number; lng: number; at: string } | null;
+};
+
 export const ordersApi = {
   getAll: async (): Promise<Order[]> => {
     const res = await apiClient.get('/api/orders');
@@ -26,5 +33,11 @@ export const ordersApi = {
   submitRating: async (id: string, rating: number, feedback?: string): Promise<any> => {
     const res = await apiClient.post(`/api/orders/${id}/rating`, { rating, feedback });
     return res.data;
+  },
+
+  // Rider on the way: name, phone and last shared position (null until a rider picks the order up)
+  getRider: async (id: string): Promise<RiderInfo | null> => {
+    const res = await apiClient.get(`/api/orders/${id}/rider`);
+    return res.data?.rider || null;
   },
 };

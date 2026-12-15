@@ -27,4 +27,20 @@ export const ordersApi = {
       // Non-critical — don't block on notification failure
     }
   },
+
+  // Server-computed metrics (IST days). range: today | yesterday | week | month | 7d | 30d | all
+  getStoreStats: async (range: string, storeId?: string) => {
+    const res = await apiClient.get('/api/stats/store', { params: { range, ...(storeId ? { storeId } : {}) } });
+    return res.data;
+  },
+
+  getDeliveryStats: async (range: string) => {
+    const res = await apiClient.get('/api/stats/delivery', { params: { range } });
+    return res.data;
+  },
+
+  // Rider's live position, shown to the customer while an order is on the way
+  sendRiderLocation: async (lat: number, lng: number) => {
+    await apiClient.post('/api/orders/rider-location', { lat, lng });
+  },
 };

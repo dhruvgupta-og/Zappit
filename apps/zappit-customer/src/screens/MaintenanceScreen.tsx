@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
+import { Text } from '../components/ui/Text';
 import { Feather } from '@expo/vector-icons';
 import { colors } from '../theme/colors';
 

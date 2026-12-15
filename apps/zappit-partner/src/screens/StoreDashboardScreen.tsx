@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity, FlatList,
-  ActivityIndicator, TextInput, Alert, Switch, Modal, RefreshControl, Linking,
-} from 'react-native';
+import { View, StyleSheet, ScrollView, TouchableOpacity, FlatList, ActivityIndicator, Alert, Switch, Modal, RefreshControl, Linking } from 'react-native';
+import { Text } from '../components/ui/Text';
+import { TextInput } from '../components/ui/TextInput';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -33,12 +32,12 @@ const MAIN_TABS = [
 const CATEGORIES = ['Snacks', 'Beverages', 'Main Course', 'Desserts', 'Combos', 'Other'];
 
 const STATUS_COLORS: Record<string, { bg: string; text: string; label: string }> = {
-  confirmed: { bg: 'rgba(245,158,11,0.15)', text: '#F59E0B', label: 'New Order' },
+  confirmed: { bg: 'rgba(245,158,11,0.15)', text: '#F59E0B', label: 'New' },
   preparing: { bg: 'rgba(59,130,246,0.15)', text: '#60A5FA', label: 'Preparing' },
-  ready: { bg: 'rgba(16,185,129,0.15)', text: '#34D399', label: 'Ready for Rider' },
-  out_for_delivery: { bg: 'rgba(139,92,246,0.15)', text: '#A78BFA', label: '🚴 Out for Delivery' },
-  picked_up: { bg: 'rgba(139,92,246,0.15)', text: '#A78BFA', label: '🚴 En Route' },
-  delivered: { bg: 'rgba(16,185,129,0.2)', text: '#10B981', label: '✅ Delivered' },
+  ready: { bg: 'rgba(16,185,129,0.15)', text: '#34D399', label: 'Ready' },
+  out_for_delivery: { bg: 'rgba(139,92,246,0.15)', text: '#A78BFA', label: 'On the way' },
+  picked_up: { bg: 'rgba(139,92,246,0.15)', text: '#A78BFA', label: 'On the way' },
+  delivered: { bg: 'rgba(16,185,129,0.2)', text: '#10B981', label: 'Delivered' },
   cancelled: { bg: 'rgba(239,68,68,0.15)', text: '#F87171', label: 'Cancelled' },
 };
 
@@ -101,7 +100,7 @@ const StoreDashboardScreen = () => {
         }
 
         if (waitingCount > prevOrderCount.current && prevOrderCount.current !== -1) {
-          showToast(`🔔 New Order! ${waitingCount} order(s) waiting in kitchen queue.`, 'info');
+          showToast(`New order: ${waitingCount} waiting in the kitchen queue.`, 'info');
         }
         prevOrderCount.current = waitingCount;
       }
@@ -136,9 +135,32 @@ const StoreDashboardScreen = () => {
     };
   }, [staffStoreId, fetchOrders, fetchStoreData]);
 
+  // ── Server-computed metrics (all orders, IST days) ──
+  const [statsToday, setStatsToday] = useState<any>(null);
+  const [statsRange, setStatsRange] = useState<any>(null);
+  const RANGE_FOR_FILTER: Record<string, string> = { today: 'today', week: '7d', month: 'this_month', all: 'all' };
+  const fetchStats = useCallback(async () => {
+    if (!staffStoreId) return;
+    try {
+      const [t, r] = await Promise.all([
+        ordersApi.getStoreStats('today'),
+        timeFilter === 'today' ? Promise.resolve(null) : ordersApi.getStoreStats(RANGE_FOR_FILTER[timeFilter]),
+      ]);
+      if (t?.success) setStatsToday(t);
+      setStatsRange(timeFilter === 'today' ? (t?.success ? t : null) : (r?.success ? r : null));
+    } catch (err) {
+      console.error('[StoreDashboard] Failed to fetch stats:', err);
+    }
+  }, [staffStoreId, timeFilter]);
+  useEffect(() => {
+    fetchStats();
+    const iv = setInterval(fetchStats, 30000);
+    return () => clearInterval(iv);
+  }, [fetchStats]);
+
   const onRefresh = async () => {
     setRefreshing(true);
-    await Promise.all([fetchOrders(), fetchStoreData()]);
+    await Promise.all([fetchOrders(), fetchStoreData(), fetchStats()]);
     setRefreshing(false);
   };
 
@@ -173,10 +195,8 @@ const StoreDashboardScreen = () => {
     return Object.entries(items).map(([id, qty]) => ({ id, name: id, qty, price: 0 }));
   };
 
+  // Store earnings = food value (item prices × qty). Fees go to Zappit, coupons are Zappit-funded.
   const getOrderSubtotal = (order: any): number => {
-    if (order.total_amount !== undefined && order.total_amount > 0) {
-      return Number(order.total_amount);
-    }
     const itemsList = getItems(order.items);
     return itemsList.reduce((sum: number, item: any) => sum + ((item.price || 0) * (item.qty || item.quantity || 1)), 0);
   };
@@ -243,23 +263,7 @@ const StoreDashboardScreen = () => {
   };
 
   const analyticsOrders = getFilteredAnalyticsOrders();
-  const analyticsRevenue = analyticsOrders.reduce((s, o) => s + getOrderSubtotal(o), 0);
-
-  const dishStats = analyticsOrders.reduce((acc: any, o: any) => {
-    getItems(o.items).forEach((item: any) => {
-      if (item?.name) {
-        if (!acc[item.name]) acc[item.name] = { count: 0, revenue: 0 };
-        const qty = Number(item.qty || item.quantity || 1);
-        acc[item.name].count += qty;
-        acc[item.name].revenue += (Number(item.price) || 0) * qty;
-      }
-    });
-    return acc;
-  }, {});
-
-  const topDishes = Object.entries(dishStats).sort((a: any, b: any) => b[1].count - a[1].count).slice(0, 8);
-  const maxDishCount = topDishes.length > 0 ? (topDishes[0][1] as any).count : 1;
-
+  
   // ── Actions ──
   const toggleStoreStatus = async () => {
     if (!staffStoreId) return;
@@ -427,7 +431,7 @@ const StoreDashboardScreen = () => {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Text style={styles.orderIdText}>#{String(orderId).slice(-6).toUpperCase()}</Text>
               <View style={styles.paidBadge}>
-                <Text style={styles.paidBadgeText}>✓ PAID</Text>
+                <Text style={styles.paidBadgeText}>PAID</Text>
               </View>
             </View>
             <Text style={styles.orderTime}>
@@ -443,10 +447,10 @@ const StoreDashboardScreen = () => {
         {(order.user_name || order.user_phone) && (
           <View style={styles.customerRow}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.customerName}>👤 {order.user_name || 'Campus Student'}</Text>
+              <Text style={styles.customerName}>{order.user_name || 'Campus Student'}</Text>
               {order.address || order.delivery_address ? (
                 <Text style={styles.customerAddress} numberOfLines={1}>
-                  📍 {order.delivery_address || order.address}
+                  {order.delivery_address || order.address}
                 </Text>
               ) : null}
             </View>
@@ -455,7 +459,10 @@ const StoreDashboardScreen = () => {
                 style={styles.callBtn}
                 onPress={() => Linking.openURL(`tel:${order.user_phone}`)}
               >
-                <Text style={styles.callBtnText}>📞 Call</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                  <Ionicons name="call" size={12} color={colors.success} />
+                  <Text style={styles.callBtnText}>Call</Text>
+                </View>
               </TouchableOpacity>
             ) : null}
           </View>
@@ -464,7 +471,7 @@ const StoreDashboardScreen = () => {
         {/* Special Cooking Note */}
         {order.additional_note ? (
           <View style={styles.noteBox}>
-            <Text style={styles.noteTitle}>📝 COOKING NOTE:</Text>
+            <Text style={styles.noteTitle}>COOKING NOTE</Text>
             <Text style={styles.noteContent}>"{order.additional_note}"</Text>
           </View>
         ) : null}
@@ -614,7 +621,7 @@ const StoreDashboardScreen = () => {
       {/* ── TOP BAR ── */}
       <View style={styles.topBar}>
         <View style={{ flex: 1, paddingRight: 8 }}>
-          <Text style={styles.topBarSubtitle}>🏪 Campus Store Partner</Text>
+          <Text style={styles.topBarSubtitle}>STORE PARTNER</Text>
           <Text style={styles.topBarTitle} numberOfLines={1}>
             {(profile as any)?.store_name || 'Kitchen Dashboard'}
           </Text>
@@ -631,7 +638,7 @@ const StoreDashboardScreen = () => {
             }}
             style={[styles.iconButton, soundAlerts && styles.iconButtonActive]}
           >
-            <Text style={{ fontSize: 16 }}>{soundAlerts ? '🔔' : '🔕'}</Text>
+            <Ionicons name={soundAlerts ? 'notifications' : 'notifications-off-outline'} size={17} color={soundAlerts ? colors.storeAccent : colors.textMuted} />
           </TouchableOpacity>
 
           {/* Store Open/Close Toggle */}
@@ -702,32 +709,32 @@ const StoreDashboardScreen = () => {
         </View>
       )}
 
-      {/* ── ADVANCED METRICS BANNER ── */}
+      {/* ── TODAY AT A GLANCE (server metrics) ── */}
       <View style={styles.statsRow}>
         <View style={[styles.statCard, { borderLeftColor: colors.storeAccent, borderLeftWidth: 3 }]}>
-          <Text style={styles.statLabel}>Today's Earnings</Text>
-          <Text style={[styles.statValue, { color: colors.storeAccent }]}>₹{todayEarnings}</Text>
-          <Text style={styles.statSubText}>{todayOrdersList.length} orders today</Text>
+          <Text style={styles.statLabel}>Today's sales</Text>
+          <Text style={[styles.statValue, { color: colors.storeAccent }]}>₹{statsToday ? statsToday.earnings : todayEarnings}</Text>
+          <Text style={styles.statSubText}>{statsToday ? statsToday.orders : todayOrdersList.length} orders</Text>
         </View>
 
         <View style={styles.statCard}>
-          <Text style={styles.statLabel}>Total Orders</Text>
-          <Text style={styles.statValue}>{activeAndCompleted.length}</Text>
-          <Text style={styles.statSubText}>Lifetime completed</Text>
-        </View>
-
-        <View style={styles.statCard}>
-          <Text style={styles.statLabel}>In Kitchen</Text>
-          <Text style={[styles.statValue, { color: inKitchenCount > 0 ? '#F59E0B' : colors.textMain }]}>
+          <Text style={styles.statLabel}>In kitchen</Text>
+          <Text style={[styles.statValue, { color: inKitchenCount > 0 ? colors.primary : colors.textMain }]}>
             {inKitchenCount}
           </Text>
-          <Text style={styles.statSubText}>{newOrders.length} awaiting</Text>
+          <Text style={styles.statSubText}>{newOrders.length} new</Text>
         </View>
 
         <View style={styles.statCard}>
-          <Text style={styles.statLabel}>Avg Ticket</Text>
-          <Text style={styles.statValue}>₹{avgOrderValue}</Text>
-          <Text style={styles.statSubText}>Per order</Text>
+          <Text style={styles.statLabel}>Avg prep</Text>
+          <Text style={styles.statValue}>{statsToday?.avgPrepMins != null ? `${statsToday.avgPrepMins}m` : '–'}</Text>
+          <Text style={styles.statSubText}>Today</Text>
+        </View>
+
+        <View style={styles.statCard}>
+          <Text style={styles.statLabel}>Delivered</Text>
+          <Text style={styles.statValue}>{statsToday?.delivered ?? 0}</Text>
+          <Text style={styles.statSubText}>{statsToday?.cancelled ? `${statsToday.cancelled} cancelled` : 'Today'}</Text>
         </View>
       </View>
 
@@ -788,12 +795,12 @@ const StoreDashboardScreen = () => {
               style={styles.searchInput}
               value={orderSearch}
               onChangeText={setOrderSearch}
-              placeholder="🔍 Search orders by student, phone, dish or #ID..."
+              placeholder="Search student, phone, dish or order ID"
               placeholderTextColor={colors.textMuted}
             />
             {orderSearch.length > 0 && (
               <TouchableOpacity onPress={() => setOrderSearch('')} style={styles.clearSearchBtn}>
-                <Text style={{ color: colors.textMuted, fontSize: 13, fontWeight: '700' }}>✕</Text>
+                <Ionicons name="close-circle" size={18} color={colors.textMuted} />
               </TouchableOpacity>
             )}
           </View>
@@ -807,7 +814,7 @@ const StoreDashboardScreen = () => {
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.storeAccent} />}
             ListEmptyComponent={
               <View style={styles.emptyState}>
-                <Text style={{ fontSize: 44, marginBottom: 8 }}>👨‍🍳</Text>
+                <Ionicons name="restaurant-outline" size={44} color={colors.textSubtle} style={{ marginBottom: 8 }} />
                 <Text style={styles.emptyTitle}>
                   {orderSearch ? 'No matching orders found' : 'Queue is all clear'}
                 </Text>
@@ -859,7 +866,7 @@ const StoreDashboardScreen = () => {
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.storeAccent} />}
             ListEmptyComponent={
               <View style={styles.emptyState}>
-                <Text style={{ fontSize: 40, marginBottom: 8 }}>🍽️</Text>
+                <Ionicons name="fast-food-outline" size={40} color={colors.textSubtle} style={{ marginBottom: 8 }} />
                 <Text style={styles.emptyTitle}>No menu items found</Text>
                 <Text style={styles.emptyText}>Add your first dish to start receiving campus orders</Text>
               </View>
@@ -877,10 +884,10 @@ const StoreDashboardScreen = () => {
           {/* Time Filter Pills */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ flexDirection: 'row', gap: 8, marginBottom: spacing.md }}>
             {[
-              { key: 'today', label: "Today's Summary" },
-              { key: 'week', label: 'Last 7 Days' },
-              { key: 'month', label: 'This Month' },
-              { key: 'all', label: 'All Time Lifetime' },
+              { key: 'today', label: 'Today' },
+              { key: 'week', label: 'Last 7 days' },
+              { key: 'month', label: 'This month' },
+              { key: 'all', label: 'All time' },
             ].map(t => (
               <TouchableOpacity
                 key={t.key}
@@ -892,51 +899,98 @@ const StoreDashboardScreen = () => {
             ))}
           </ScrollView>
 
-          {/* Revenue Summary Card */}
+          {/* Sales summary (server metrics) */}
           <View style={styles.analyticsCard}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md }}>
-              <Text style={styles.analyticsTitle}>💰 Financial Performance</Text>
-              <View style={styles.periodPill}>
-                <Text style={styles.periodPillText}>{timeFilter.toUpperCase()}</Text>
-              </View>
+              <Text style={styles.analyticsTitle}>Sales</Text>
+              {!statsRange ? <ActivityIndicator size="small" color={colors.storeAccent} /> : null}
             </View>
-
             <View style={styles.analyticsRow}>
               <View style={styles.analyticsStat}>
-                <Text style={styles.analyticsStatValue}>₹{analyticsRevenue}</Text>
-                <Text style={styles.analyticsStatLabel}>Net Revenue</Text>
+                <Text style={styles.analyticsStatValue}>₹{statsRange?.earnings ?? 0}</Text>
+                <Text style={styles.analyticsStatLabel}>Food sales</Text>
               </View>
               <View style={styles.analyticsStat}>
-                <Text style={styles.analyticsStatValue}>{analyticsOrders.length}</Text>
-                <Text style={styles.analyticsStatLabel}>Paid Orders</Text>
+                <Text style={styles.analyticsStatValue}>{statsRange?.orders ?? 0}</Text>
+                <Text style={styles.analyticsStatLabel}>Paid orders</Text>
               </View>
               <View style={styles.analyticsStat}>
-                <Text style={styles.analyticsStatValue}>
-                  {analyticsOrders.filter(o => ['delivered', 'completed'].includes(o.order_status)).length}
-                </Text>
+                <Text style={styles.analyticsStatValue}>₹{statsRange?.avgTicket ?? 0}</Text>
+                <Text style={styles.analyticsStatLabel}>Avg order</Text>
+              </View>
+            </View>
+            <View style={[styles.analyticsRow, { marginTop: spacing.md }]}>
+              <View style={styles.analyticsStat}>
+                <Text style={styles.analyticsStatValue}>{statsRange?.delivered ?? 0}</Text>
                 <Text style={styles.analyticsStatLabel}>Delivered</Text>
+              </View>
+              <View style={styles.analyticsStat}>
+                <Text style={styles.analyticsStatValue}>{statsRange?.itemsSold ?? 0}</Text>
+                <Text style={styles.analyticsStatLabel}>Items sold</Text>
+              </View>
+              <View style={styles.analyticsStat}>
+                <Text style={[styles.analyticsStatValue, (statsRange?.cancelRate || 0) > 5 && { color: colors.errorText }]}>{statsRange?.cancelRate ?? 0}%</Text>
+                <Text style={styles.analyticsStatLabel}>Cancelled</Text>
+              </View>
+            </View>
+            <View style={[styles.analyticsRow, { marginTop: spacing.md }]}>
+              <View style={styles.analyticsStat}>
+                <Text style={styles.analyticsStatValue}>{statsRange?.avgAcceptMins != null ? `${statsRange.avgAcceptMins}m` : '–'}</Text>
+                <Text style={styles.analyticsStatLabel}>Time to accept</Text>
+              </View>
+              <View style={styles.analyticsStat}>
+                <Text style={styles.analyticsStatValue}>{statsRange?.avgPrepMins != null ? `${statsRange.avgPrepMins}m` : '–'}</Text>
+                <Text style={styles.analyticsStatLabel}>Prep time</Text>
+              </View>
+              <View style={styles.analyticsStat}>
+                <Text style={styles.analyticsStatValue}>{statsRange?.rating != null ? `${statsRange.rating}★` : '–'}</Text>
+                <Text style={styles.analyticsStatLabel}>{statsRange?.ratingCount ? `${statsRange.ratingCount} ratings` : 'No ratings'}</Text>
               </View>
             </View>
           </View>
 
+          {/* Last 7 days */}
+          {statsToday?.last7Days?.length ? (() => {
+            const days: any[] = statsToday.last7Days;
+            const max = Math.max(1, ...days.map(d => d.value));
+            const WD = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+            return (
+              <View style={styles.analyticsCard}>
+                <Text style={[styles.analyticsTitle, { marginBottom: spacing.md }]}>Last 7 days</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'flex-end', height: 110, gap: 8 }}>
+                  {days.map((d, i) => (
+                    <View key={d.date} style={{ flex: 1, alignItems: 'center' }}>
+                      <Text style={{ fontSize: 9, color: colors.textSubtle, marginBottom: 3 }}>{d.value ? `₹${Math.round(d.value)}` : ''}</Text>
+                      <View style={{ width: '100%', height: Math.max(3, (d.value / max) * 80), borderRadius: 4, backgroundColor: i === days.length - 1 ? colors.storeAccent : 'rgba(52,211,153,0.35)' }} />
+                      <Text style={{ fontSize: 10, color: colors.textMuted, marginTop: 4 }}>{WD[d.weekday]}</Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            );
+          })() : null}
+
           {/* Export Button */}
           <TouchableOpacity onPress={exportToExcel} style={styles.exportBtn}>
-            <Text style={styles.exportBtnText}>📥 Export Orders to Excel / CSV</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+              <Ionicons name="download-outline" size={16} color={colors.storeAccent} />
+              <Text style={styles.exportBtnText}>Export recent orders (CSV)</Text>
+            </View>
           </TouchableOpacity>
 
           {/* Top Selling Dishes */}
           <View style={styles.analyticsCard}>
-            <Text style={styles.analyticsTitle}>🏆 Top Selling Dishes</Text>
-            {topDishes.length === 0 ? (
-              <Text style={styles.emptyText}>No sales recorded for this period</Text>
+            <Text style={styles.analyticsTitle}>Top dishes</Text>
+            {!statsRange?.topDishes?.length ? (
+              <Text style={styles.emptyText}>No sales in this period</Text>
             ) : (
-              topDishes.map(([name, stats]: [string, any], i) => {
-                const pct = Math.round((stats.count / maxDishCount) * 100);
+              statsRange.topDishes.map((d: any, i: number) => {
+                const pct = Math.round((d.qty / Math.max(1, statsRange.topDishes[0].qty)) * 100);
                 return (
-                  <View key={name} style={styles.dishLeaderboardRow}>
+                  <View key={d.name} style={styles.dishLeaderboardRow}>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                      <Text style={styles.dishName}>#{i + 1} {name}</Text>
-                      <Text style={styles.dishStatHighlight}>₹{stats.revenue} ({stats.count} sold)</Text>
+                      <Text style={styles.dishName}>{i + 1}. {d.name}</Text>
+                      <Text style={styles.dishStatHighlight}>₹{d.revenue} · {d.qty} sold</Text>
                     </View>
                     <View style={styles.progressBarTrack}>
                       <View style={[styles.progressBarFill, { width: `${pct}%` }]} />
@@ -1031,13 +1085,13 @@ const StoreDashboardScreen = () => {
           <View style={styles.prepModalCard}>
             <View style={styles.prepModalHeader}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.prepModalTitle}>👨‍🍳 Set Kitchen Prep Time</Text>
+                <Text style={styles.prepModalTitle}>Set prep time</Text>
                 <Text style={styles.prepModalSubtitle}>
                   Order #{prepModalOrder ? String(prepModalOrder.id || prepModalOrder._id).slice(-6).toUpperCase() : ''} • {prepModalOrder ? getItems(prepModalOrder.items).length : 0} items
                 </Text>
               </View>
               <TouchableOpacity onPress={() => setPrepModalOrder(null)} style={styles.prepModalCloseBtn}>
-                <Text style={{ color: colors.textMuted, fontSize: 18, fontWeight: '700' }}>✕</Text>
+                <Ionicons name="close" size={20} color={colors.textMuted} />
               </TouchableOpacity>
             </View>
 
@@ -1047,11 +1101,11 @@ const StoreDashboardScreen = () => {
 
             <View style={styles.prepChipsGrid}>
               {[
-                { mins: 10, label: '⚡ 10 mins', sub: 'Quick Snack / Drink' },
-                { mins: 15, label: '🍲 15 mins', sub: 'Standard Meal' },
-                { mins: 20, label: '🍔 20 mins', sub: 'Fresh Cook' },
-                { mins: 25, label: '⏰ 25 mins', sub: 'Kitchen Rush' },
-                { mins: 35, label: '⏳ 35 mins', sub: 'Large Batch' },
+                { mins: 10, label: '10 mins', sub: 'Quick Snack / Drink' },
+                { mins: 15, label: '15 mins', sub: 'Standard Meal' },
+                { mins: 20, label: '20 mins', sub: 'Fresh Cook' },
+                { mins: 25, label: '25 mins', sub: 'Kitchen Rush' },
+                { mins: 35, label: '35 mins', sub: 'Large Batch' },
               ].map((item) => (
                 <TouchableOpacity
                   key={item.mins}
@@ -1083,6 +1137,8 @@ const styles = StyleSheet.create({
 
   // Top Bar
   topBar: {
+    borderTopWidth: 3,
+    borderTopColor: colors.storeAccent,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',

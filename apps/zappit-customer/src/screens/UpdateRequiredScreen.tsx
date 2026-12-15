@@ -1,5 +1,7 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Linking, ScrollView } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, Linking, ScrollView } from 'react-native';
+import { Text } from '../components/ui/Text';
+import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors } from '../theme/colors';
 import { typography, spacing, radius } from '../theme/typography';
@@ -48,12 +50,15 @@ const UpdateRequiredScreen = ({
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {/* Glow Badge */}
         <View style={styles.badge}>
-          <Text style={styles.badgeText}>⚡ UPDATE REQUIRED</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+            <Ionicons name="flash" size={12} color={colors.primary} />
+            <Text style={styles.badgeText}>UPDATE REQUIRED</Text>
+          </View>
         </View>
 
         {/* Icon */}
         <View style={styles.iconCircle}>
-          <Text style={{ fontSize: 44 }}>🚀</Text>
+          <Ionicons name="rocket" size={44} color={colors.primary} />
         </View>
 
         {/* Title */}
@@ -94,7 +99,10 @@ const UpdateRequiredScreen = ({
           onPress={handleDownload}
           activeOpacity={0.8}
         >
-          <Text style={styles.downloadBtnText}>📥 Download APK from Website</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Ionicons name="download-outline" size={18} color={colors.onPrimary} />
+            <Text style={styles.downloadBtnText}>Download the new version</Text>
+          </View>
         </TouchableOpacity>
 
         {/* Optional Skip */}
@@ -110,9 +118,10 @@ const UpdateRequiredScreen = ({
 
         {/* WhatsApp Help */}
         <TouchableOpacity style={styles.helpBtn} onPress={handleWhatsApp}>
-          <Text style={{ color: '#25D366', fontSize: 13, fontWeight: '700' }}>
-            💬 Need help installing? WhatsApp Support
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Ionicons name="logo-whatsapp" size={15} color="#25D366" />
+            <Text style={{ color: '#25D366', fontSize: 13, fontWeight: '700' }}>Need help installing? Chat with us</Text>
+          </View>
         </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
