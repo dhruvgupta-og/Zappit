@@ -415,3 +415,85 @@ export function adminMetrics(
     last7Days: dailySeries(allValid, 7, (o) => o.totalAmount, now),
   };
 }
+
+// ── Store payout statement ────────────────────────────────────────────────
+// What Zappit owes a store for a span of IST days. Rules:
+// - Payable: paid orders that were delivered. Amount = food value (item subtotal).
+// - In progress: paid orders still being made or on the way. Shown, not yet payable.
+// - Cancelled after payment: refunded to the student, so never payable.
+// - Orders are dated by when they were placed (IST).
+
+export interface StatementSpan { from: string; to: string; start: Date; end: Date }
+
+/** Parse YYYY-MM-DD IST dates; defaults to today. Caps the span at 62 days. */
+export function resolveStatementSpan(fromRaw?: string | null, toRaw?: string | null, now = new Date()): StatementSpan | null {
+  const re = /^\d{4}-\d{2}-\d{2}$/;
+  const todayKey = istParts(now).dateKey;
+  const from = fromRaw && re.test(fromRaw) ? fromRaw : todayKey;
+  const to = toRaw && re.test(toRaw) ? toRaw : from;
+  const start = new Date(Date.parse(`${from}T00:00:00Z`) - IST_OFFSET_MS);
+  const end = new Date(Date.parse(`${to}T00:00:00Z`) - IST_OFFSET_MS + DAY_MS);
+  if (isNaN(start.getTime()) || isNaN(end.getTime()) || end <= start) return null;
+  if (end.getTime() - start.getTime() > 62 * DAY_MS) return null;
+  return { from, to, start, end };
+}
+
+export function storeStatement(storeOrders: OrderRow[], span: StatementSpan) {
+  const inSpan = storeOrders.filter((o) => isPaid(o) && o.createdAt >= span.start && o.createdAt < span.end);
+  const kind = (o: OrderRow) =>
+    o.orderStatus === 'cancelled' ? 'cancelled'
+      : isDelivered(o) ? 'payable'
+      : 'in_progress';
+
+  const days: Record<string, {
+    date: string; orders: number; payableOrders: number; payable: number; itemsSold: number;
+    inProgressOrders: number; inProgress: number; cancelledOrders: number; cancelledValue: number;
+  }> = {};
+  for (let t = span.start.getTime(); t < span.end.getTime(); t += DAY_MS) {
+    const key = istParts(new Date(t)).dateKey;
+    days[key] = { date: key, orders: 0, payableOrders: 0, payable: 0, itemsSold: 0, inProgressOrders: 0, inProgress: 0, cancelledOrders: 0, cancelledValue: 0 };
+  }
+
+  const lines = inSpan
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+    .map((o) => {
+      const value = round2(itemSubtotal(o));
+      const k = kind(o);
+      const d = days[istParts(o.createdAt).dateKey];
+      if (d) {
+        d.orders += 1;
+        if (k === 'payable') { d.payableOrders += 1; d.payable = round2(d.payable + value); d.itemsSold += itemCount(o); }
+        else if (k === 'in_progress') { d.inProgressOrders += 1; d.inProgress = round2(d.inProgress + value); }
+        else { d.cancelledOrders += 1; d.cancelledValue = round2(d.cancelledValue + value); }
+      }
+      const ist = new Date(o.createdAt.getTime() + IST_OFFSET_MS).toISOString();
+      return {
+        id: o.id,
+        placedAt: `${ist.slice(0, 10)} ${ist.slice(11, 16)}`,
+        status: o.orderStatus,
+        kind: k,
+        items: parseItems(o).map((it) => `${it.qty}x ${it.name}`).join(', '),
+        foodValue: value,
+      };
+    });
+
+  const dayList = Object.values(days).reverse(); // newest first
+  const sum = (f: (d: typeof dayList[number]) => number) => round2(dayList.reduce((s, d) => s + f(d), 0));
+  return {
+    from: span.from,
+    to: span.to,
+    timezone: 'Asia/Kolkata',
+    totals: {
+      orders: sum((d) => d.orders),
+      payableOrders: sum((d) => d.payableOrders),
+      payable: sum((d) => d.payable),
+      itemsSold: sum((d) => d.itemsSold),
+      inProgressOrders: sum((d) => d.inProgressOrders),
+      inProgress: sum((d) => d.inProgress),
+      cancelledOrders: sum((d) => d.cancelledOrders),
+      cancelledValue: sum((d) => d.cancelledValue),
+    },
+    days: dayList,
+    orders: lines,
+  };
+}

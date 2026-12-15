@@ -130,3 +130,26 @@ test('admin totals and cancellation rate exclude unpaid checkouts', () => {
   assert.equal(m.orders.peakHour, 13);
   assert.equal(m.stores.list[0].sales, 300);
 });
+
+test('store statement: delivered is payable, cancelled and in-progress are not, IST days', async () => {
+  const { resolveStatementSpan, storeStatement } = await import('./metrics');
+  const span = resolveStatementSpan('2026-12-14', '2026-12-15', NOW)!;
+  assert.equal(span.start.toISOString(), '2026-12-13T18:30:00.000Z');
+  assert.equal(span.end.toISOString(), '2026-12-15T18:30:00.000Z');
+  const rows = [
+    order({ createdAt: ist('2026-12-15T00:10:00') }),                                // 15 Dec IST (14 Dec UTC) payable 150
+    order({ createdAt: ist('2026-12-14T12:00:00') }),                                // 14 Dec payable 150
+    order({ createdAt: ist('2026-12-15T12:00:00'), orderStatus: 'preparing' }),      // in progress
+    order({ createdAt: ist('2026-12-15T12:30:00'), orderStatus: 'cancelled' }),      // cancelled
+    order({ createdAt: ist('2026-12-15T12:40:00'), paymentStatus: 'pending', orderStatus: 'pending' }), // unpaid: ignored
+    order({ createdAt: ist('2026-12-13T23:50:00') }),                                // before span
+  ];
+  const st = storeStatement(rows, span);
+  assert.equal(st.totals.payable, 300);
+  assert.equal(st.totals.payableOrders, 2);
+  assert.equal(st.totals.inProgress, 150);
+  assert.equal(st.totals.cancelledOrders, 1);
+  assert.equal(st.totals.orders, 4);
+  assert.deepEqual(st.days.map((d) => [d.date, d.payable]), [['2026-12-15', 150], ['2026-12-14', 150]]);
+  assert.equal(resolveStatementSpan('2026-01-01', '2026-12-31', NOW), null);
+});

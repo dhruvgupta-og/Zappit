@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Kpi, LiveStrip, OverviewKpis, AnalyticsBody, Bars } from '../components/AdminMetrics';
 import { StatusPill } from '../components/ui/kit';
+import StoreStatement from '../components/StoreStatement';
 import { useAuthStore } from '../store/authStore';
 import { adminApi } from '../api/admin';
 import { colors } from '../theme/colors';
@@ -119,6 +120,8 @@ const AdminDashboardScreen = () => {
     const iv = setInterval(fetchToday, 30000);
     return () => clearInterval(iv);
   }, [fetchToday]);
+
+  const [statementStoreId, setStatementStoreId] = useState<string | null>(null);
 
   // Modals
   const [modalVisible, setModalVisible] = useState(false);
@@ -659,6 +662,9 @@ const AdminDashboardScreen = () => {
                     </Text>
                   </View>
                   <View style={{ flexDirection: 'row', gap: 12 }}>
+                    <TouchableOpacity onPress={() => setStatementStoreId(st.id || st._id)}>
+                      <Text style={{ color: colors.success, fontSize: 13, fontWeight: '600' }}>Statement</Text>
+                    </TouchableOpacity>
                     <TouchableOpacity onPress={() => openModal('store', { id: st.id || st._id, ...st })}>
                       <Text style={{ color: colors.adminAccent, fontSize: 13, fontWeight: '600' }}>Edit</Text>
                     </TouchableOpacity>
@@ -1211,6 +1217,13 @@ const AdminDashboardScreen = () => {
           </View>
         </View>
       </Modal>
+      <StoreStatement
+        visible={!!statementStoreId}
+        storeId={statementStoreId || undefined}
+        accent={colors.adminAccent}
+        onClose={() => setStatementStoreId(null)}
+      />
+
       {/* BOTTOM NAV */}
       <View style={s.bottomNav}>
         {NAV.map(n => {

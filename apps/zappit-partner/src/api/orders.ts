@@ -43,4 +43,10 @@ export const ordersApi = {
   sendRiderLocation: async (lat: number, lng: number) => {
     await apiClient.post('/api/orders/rider-location', { lat, lng });
   },
+
+  // Payout statement for IST days [from, to] (YYYY-MM-DD). Admins pass storeId.
+  getStoreStatement: async (from: string, to: string, storeId?: string) => {
+    const res = await apiClient.get('/api/stats/store/statement', { params: { from, to, ...(storeId ? { storeId } : {}) } });
+    return res.data;
+  },
 };
