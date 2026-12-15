@@ -4,6 +4,7 @@ import { Text } from './ui/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useToastStore, ToastType } from '../store/toastStore';
+import { colors } from '../theme/colors';
 
 const TOAST_ICONS: Record<ToastType, keyof typeof Ionicons.glyphMap> = {
   success: 'checkmark-circle',
@@ -12,9 +13,9 @@ const TOAST_ICONS: Record<ToastType, keyof typeof Ionicons.glyphMap> = {
 };
 
 const TOAST_COLORS: Record<ToastType, { icon: string; border: string }> = {
-  success: { icon: '#10B981', border: 'rgba(16, 185, 129, 0.3)' },
-  error: { icon: '#EF4444', border: 'rgba(239, 68, 68, 0.3)' },
-  info: { icon: '#3B82F6', border: 'rgba(59, 130, 246, 0.3)' },
+  success: { icon: colors.success, border: 'rgba(52,211,153,0.35)' },
+  error: { icon: colors.error, border: 'rgba(248,113,113,0.35)' },
+  info: { icon: colors.info, border: 'rgba(96,165,250,0.35)' },
 };
 
 export const Toast: React.FC = () => {
@@ -96,7 +97,7 @@ const styles = StyleSheet.create({
     left: 16,
     right: 16,
     zIndex: 999999,
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.raised,
     borderRadius: 14,
     borderWidth: 1,
     shadowColor: '#000',
@@ -116,7 +117,7 @@ const styles = StyleSheet.create({
   },
   message: {
     flex: 1,
-    color: '#F8FAFC',
+    color: colors.textMain,
     fontSize: 14,
     fontWeight: '600',
     lineHeight: 18,

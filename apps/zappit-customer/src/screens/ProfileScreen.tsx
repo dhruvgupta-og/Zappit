@@ -145,7 +145,7 @@ const ProfileScreen = () => {
                       onPress={() => { setCollegeId(cId!); setCollege(c.name); }}
                     >
                       <Text style={[styles.collegeChipText, isActive && styles.collegeChipTextActive]}>
-                        🎓 {c.name}
+                        {c.name}
                       </Text>
                     </TouchableOpacity>
                   );
