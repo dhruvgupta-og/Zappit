@@ -7,6 +7,7 @@ import stores from './routes/stores';
 import orders, { cancelAbandonedOrders } from './routes/orders';
 import admin from './routes/admin';
 import users from './routes/users';
+import stats from './routes/stats';
 
 export type Bindings = {
   DB: D1Database;
@@ -204,11 +205,13 @@ app.use('/api/send-status-notification', authMiddleware);
 app.use('/api/get-coupons', authMiddleware);
 app.use('/api/save-coupon', authMiddleware);
 app.use('/api/delete-coupon', authMiddleware);
+app.use('/api/stats/*', authMiddleware);
 
 // ── Mount Sub-Routers ──
 app.route('/api/stores', stores);
 app.route('/api/users', users);
 app.route('/api/admin', admin);
+app.route('/api/stats', stats);
 
 // Alias coupon endpoints to support both /api/get-coupons and /api/admin/get-coupons
 app.get('/api/get-coupons', async (c) => {

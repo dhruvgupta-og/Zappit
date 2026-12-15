@@ -4,6 +4,7 @@ import { getCached, setCached, isRateLimited } from '../cache';
 import { createRazorpayOrder, fetchRazorpayPayment, fetchRazorpayQrPayments, verifyRazorpaySignature, verifyWebhookSignature } from '../razorpay';
 import { sendExpoPushNotification } from '../push';
 import { AuthUser } from '../auth';
+import { parseNoteMetadata } from '../orderMeta';
 
 // Cryptographically secure 4-digit delivery PIN (1000-9999)
 function generateDeliveryOtp(): string {
@@ -143,54 +144,6 @@ function orderMatchCondition(refId: string) {
       { razorpayOrderId: refId },
       { razorpayOrderId: { contains: refId } },
     ],
-  };
-}
-
-interface OrderNoteMeta {
-  note: string;
-  prep_time_mins: number | null;
-  expected_ready_at: string | null;
-  accepted_at: string | null;
-  ready_at: string | null;
-  picked_up_at: string | null;
-  delivered_at: string | null;
-}
-
-function parseNoteMetadata(rawNote: string | null | undefined): OrderNoteMeta {
-  if (!rawNote) {
-    return {
-      note: '',
-      prep_time_mins: null,
-      expected_ready_at: null,
-      accepted_at: null,
-      ready_at: null,
-      picked_up_at: null,
-      delivered_at: null,
-    };
-  }
-  try {
-    const trimmed = rawNote.trim();
-    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-      const p = JSON.parse(trimmed);
-      return {
-        note: p.note || '',
-        prep_time_mins: p.prep_time_mins ? Number(p.prep_time_mins) : null,
-        expected_ready_at: p.expected_ready_at || null,
-        accepted_at: p.accepted_at || null,
-        ready_at: p.ready_at || null,
-        picked_up_at: p.picked_up_at || null,
-        delivered_at: p.delivered_at || null,
-      };
-    }
-  } catch {}
-  return {
-    note: rawNote,
-    prep_time_mins: null,
-    expected_ready_at: null,
-    accepted_at: null,
-    ready_at: null,
-    picked_up_at: null,
-    delivered_at: null,
   };
 }
 
@@ -775,6 +728,8 @@ orders.get('/orders', async (c) => {
         ready_at: meta.ready_at,
         picked_up_at: meta.picked_up_at,
         delivered_at: meta.delivered_at,
+        picked_up_by: meta.picked_up_by,
+        delivered_by: meta.delivered_by,
         store_active_orders: storeActiveCounts[o.storeId] || 0,
         // The PIN is shown only to the customer who placed the order (and admins);
         // the rider must get it from the customer at the door
@@ -884,10 +839,16 @@ orders.post('/orders/:id/verify-otp', async (c) => {
       return c.json({ success: false, error: 'Invalid PIN. Please ask customer for correct 4-digit PIN.' }, 400);
     }
 
+    // Record when and by whom the delivery was confirmed, for delivery-time and rider metrics
+    const meta = parseNoteMetadata(existing.additionalNote);
+    meta.delivered_at = new Date().toISOString();
+    meta.delivered_by = user.uid;
+    if (!meta.picked_up_by && user.role === 'delivery') meta.picked_up_by = user.uid;
+
     // Conditional update: only one concurrent request can complete the delivery
     const result = await prisma.order.updateMany({
       where: { id, orderStatus: existing.orderStatus },
-      data: { orderStatus: 'delivered' },
+      data: { orderStatus: 'delivered', additionalNote: JSON.stringify(meta) },
     });
     if (!result.count) {
       return c.json({ success: false, error: 'Order status changed. Please refresh.' }, 409);
@@ -965,9 +926,12 @@ orders.patch('/orders/:id/status', async (c) => {
     } else if (order_status === 'ready') {
       meta.ready_at = nowIso;
     } else if (order_status === 'picked_up' || order_status === 'out_for_delivery') {
-      meta.picked_up_at = nowIso;
+      // out_for_delivery -> picked_up keeps the first pickup time and rider
+      if (!meta.picked_up_at) meta.picked_up_at = nowIso;
+      if (!meta.picked_up_by && user.role === 'delivery') meta.picked_up_by = user.uid;
     } else if (order_status === 'delivered') {
       meta.delivered_at = nowIso;
+      meta.delivered_by = user.uid;
     }
 
     const updatedNote = JSON.stringify(meta);
@@ -1065,7 +1029,6 @@ orders.get('/track/:orderIds', async (c) => {
     const mapped = list.map((o) => {
       const meta = parseNoteMetadata(o.additionalNote);
       const isOwner = user && user.uid === o.userId;
-      const isStaff = user && ['admin', 'store_owner', 'delivery'].includes(user.role);
 
       return {
         id: o.id,
@@ -1081,8 +1044,8 @@ orders.get('/track/:orderIds', async (c) => {
         items: JSON.parse(o.items || '[]'),
         address: o.address,
         delivery_address: o.address,
-        // Confidential OTP: only exposed to the verified buyer or delivery staff
-        delivery_otp: (isOwner || isStaff) ? o.deliveryOtp : undefined,
+        // Confidential PIN: only the buyer (and admins) may see it; the rider must get it at the door
+        delivery_otp: (isOwner || user?.role === 'admin') ? o.deliveryOtp : undefined,
         additional_note: meta.note,
         prep_time_mins: meta.prep_time_mins,
         expected_ready_at: meta.expected_ready_at,
@@ -1090,6 +1053,8 @@ orders.get('/track/:orderIds', async (c) => {
         ready_at: meta.ready_at,
         picked_up_at: meta.picked_up_at,
         delivered_at: meta.delivered_at,
+        picked_up_by: meta.picked_up_by,
+        delivered_by: meta.delivered_by,
         store_active_orders: storeActiveCounts[o.storeId] || 0,
         createdAt: o.createdAt.toISOString(),
         created_at: o.createdAt.toISOString(),
