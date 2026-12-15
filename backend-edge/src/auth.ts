@@ -18,6 +18,16 @@ export interface AuthUser {
   staff_college_name?: string | null;
 }
 
+/** Staff rows have been written with several spellings; the API only checks these three. */
+export function normalizeStaffRole(raw?: string | null): string | null {
+  const r = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (!r) return null;
+  if (r === 'admin' || r === 'super_admin') return 'admin';
+  if (['delivery', 'rider', 'delivery_boy', 'deliveryboy', 'delivery_partner', 'driver'].includes(r)) return 'delivery';
+  if (['store_owner', 'store', 'owner', 'vendor', 'shop', 'storeowner'].includes(r)) return 'store_owner';
+  return r;
+}
+
 export async function authMiddleware(c: Context, next: Next) {
   const authHeader = c.req.header('Authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -56,7 +66,7 @@ export async function authMiddleware(c: Context, next: Next) {
     let staffCollegeName: string | null = null;
 
     if (role !== 'admin' && staffData) {
-      role = staffData.role || role;
+      role = normalizeStaffRole(staffData.role) || role;
       staffStoreId = staffData.storeId;
       staffCollegeId = staffData.collegeId;
       staffName = staffData.name;
