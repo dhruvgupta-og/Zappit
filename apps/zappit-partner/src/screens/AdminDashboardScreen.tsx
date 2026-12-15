@@ -3,22 +3,39 @@ import { View, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, Activit
 import { Text } from '../components/ui/Text';
 import { TextInput } from '../components/ui/TextInput';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { Kpi, LiveStrip, OverviewKpis, AnalyticsBody, Bars } from '../components/AdminMetrics';
+import { StatusPill } from '../components/ui/kit';
 import { useAuthStore } from '../store/authStore';
 import { adminApi } from '../api/admin';
 import { colors } from '../theme/colors';
 import { typography, spacing, radius } from '../theme/typography';
 
 // ── Tabs ──
-const TABS = [
-  { key: 'overview', label: '📊 Overview' },
-  { key: 'analytics', label: '📈 Analytics & Metrics' },
-  { key: 'orders', label: '📦 Orders' },
-  { key: 'stores', label: '🏪 Stores' },
-  { key: 'colleges', label: '🎓 Colleges' },
-  { key: 'banners', label: '🖼️ Banners' },
-  { key: 'coupons', label: '🏷️ Coupons' },
-  { key: 'notifications', label: '📢 Notify' },
-  { key: 'control', label: '🛑 App Control' },
+// Bottom navigation (matches the redesign) and the pages under "More"
+const NAV = [
+  { key: 'overview', label: 'Overview', icon: 'grid-outline' as const, iconOn: 'grid' as const },
+  { key: 'orders', label: 'Orders', icon: 'receipt-outline' as const, iconOn: 'receipt' as const },
+  { key: 'stores', label: 'Stores', icon: 'storefront-outline' as const, iconOn: 'storefront' as const },
+  { key: 'analytics', label: 'Analytics', icon: 'stats-chart-outline' as const, iconOn: 'stats-chart' as const },
+  { key: 'more', label: 'More', icon: 'ellipsis-horizontal-circle-outline' as const, iconOn: 'ellipsis-horizontal-circle' as const },
+];
+const MORE_PAGES = [
+  { key: 'fees', label: 'Fees and charges', sub: 'Platform and delivery fees on every order', icon: 'cash-outline' as const },
+  { key: 'coupons', label: 'Coupons', sub: 'Discount codes', icon: 'pricetag-outline' as const },
+  { key: 'banners', label: 'Banners', sub: 'Home screen carousel', icon: 'images-outline' as const },
+  { key: 'colleges', label: 'Colleges', sub: 'Campuses and hostel blocks', icon: 'school-outline' as const },
+  { key: 'notifications', label: 'Send notification', sub: 'Push a message to students', icon: 'megaphone-outline' as const },
+  { key: 'control', label: 'App control', sub: 'Maintenance mode, app version, cache', icon: 'construct-outline' as const },
+];
+const RANGES = [
+  { key: 'today', label: 'Today' },
+  { key: 'yesterday', label: 'Yesterday' },
+  { key: 'this_week', label: 'This week' },
+  { key: 'last_week', label: 'Last week' },
+  { key: 'this_month', label: 'This month' },
+  { key: 'last_month', label: 'Last month' },
+  { key: 'all', label: 'All time' },
 ];
 
 const ORDER_STATUS_OPTIONS = ['confirmed', 'preparing', 'ready', 'out_for_delivery', 'delivered', 'cancelled'];
@@ -87,6 +104,22 @@ const AdminDashboardScreen = () => {
   const [analyticsStoreFilter, setAnalyticsStoreFilter] = useState('all');
   const [analyticsCategory, setAnalyticsCategory] = useState('orders'); // orders, customers, delivery, store, finance, growth, live, targets
 
+  // Today's numbers for the Overview page (independent of the Analytics filters)
+  const [todayData, setTodayData] = useState<any>(null);
+  const fetchToday = useCallback(async () => {
+    try {
+      const res = await adminApi.getAnalytics({ range: 'today' });
+      if (res.success) setTodayData(res);
+    } catch (err) {
+      console.warn('Today analytics fetch error:', err);
+    }
+  }, []);
+  useEffect(() => {
+    fetchToday();
+    const iv = setInterval(fetchToday, 30000);
+    return () => clearInterval(iv);
+  }, [fetchToday]);
+
   // Modals
   const [modalVisible, setModalVisible] = useState(false);
   const [modalType, setModalType] = useState('');
@@ -97,7 +130,7 @@ const AdminDashboardScreen = () => {
     setAnalyticsLoading(true);
     try {
       const res = await adminApi.getAnalytics({
-        dateRange: range,
+        range,
         storeId: stId !== 'all' ? stId : undefined,
       });
       if (res.success) {
@@ -180,8 +213,7 @@ const AdminDashboardScreen = () => {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await fetchAll();
-    await fetchAnalytics();
+    await Promise.all([fetchAll(), fetchToday()]);
     setRefreshing(false);
   };
 
@@ -299,93 +331,103 @@ const AdminDashboardScreen = () => {
 
   // ─── Render ───
   return (
-    <SafeAreaView style={s.container} edges={['top']}>
+    <SafeAreaView style={s.container} edges={['top', 'bottom']}>
       {/* TOP BAR */}
       <View style={s.topBar}>
-        <View>
-          <Text style={s.topBarSubtitle}>👑 Super Admin</Text>
-          <Text style={s.topBarTitle}>Control Panel</Text>
-        </View>
-        <TouchableOpacity onPress={() => Alert.alert('Sign Out', 'Are you sure?', [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Sign Out', style: 'destructive', onPress: logout },
-        ])} style={s.logoutBtn}>
-          <Text style={{ color: colors.textMuted, fontSize: 13, fontWeight: '600' }}>Logout</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* TABS */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.tabBar} contentContainerStyle={s.tabBarContent}>
-        {TABS.map(t => (
-          <TouchableOpacity key={t.key} onPress={() => setActiveTab(t.key)}
-            style={[s.tab, activeTab === t.key && s.tabActive]}>
-            <Text style={[s.tabText, activeTab === t.key && s.tabTextActive]}>{t.label}</Text>
+        {MORE_PAGES.some(pg => pg.key === activeTab) ? (
+          <TouchableOpacity onPress={() => setActiveTab('more')} style={s.backBtn} accessibilityLabel="Back">
+            <Ionicons name="arrow-back" size={18} color={colors.textMain} />
           </TouchableOpacity>
-        ))}
-      </ScrollView>
+        ) : null}
+        <View style={{ flex: 1 }}>
+          <Text style={s.topBarSubtitle}>ADMIN</Text>
+          <Text style={s.topBarTitle}>
+            {MORE_PAGES.find(pg => pg.key === activeTab)?.label || NAV.find(n => n.key === activeTab)?.label || 'Admin'}
+          </Text>
+        </View>
+        {activeTab === 'overview' ? (
+          <View style={s.livePill}>
+            <View style={s.liveDot} />
+            <Text style={s.livePillText}>LIVE</Text>
+          </View>
+        ) : null}
+      </View>
 
       {/* CONTENT */}
       {activeTab === 'overview' && (
         <ScrollView contentContainerStyle={s.page}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.adminAccent} />}>
+          <Text style={s.sectionLabel}>RIGHT NOW</Text>
+          <LiveStrip live={todayData?.live} />
 
-          <View style={s.statsGrid}>
-            {[
-              {
-                label: 'Total Orders',
-                value: fmt(
-                  orders.filter(o =>
-                    o.order_status !== 'cancelled' &&
-                    (o.order_status !== 'pending' || ['paid', 'completed'].includes(o.payment_status))
-                  ).length || stats.orders
-                ),
-                emoji: '📦',
-                color: '#F59E0B',
-              },
-              {
-                label: 'Revenue',
-                value: `₹${fmt(
-                  orders.length > 0
-                    ? orders.filter(o => o.order_status === 'delivered').reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0)
-                    : stats.revenue
-                )}`,
-                emoji: '💰',
-                color: '#10B981',
-              },
-              { label: 'Delivered', value: fmt(orders.filter(o => o.order_status === 'delivered').length), emoji: '🎉', color: '#34D399' },
-              { label: 'Stores', value: fmt(stats.stores), emoji: '🏪', color: '#3B82F6' },
-              { label: 'Users', value: fmt(stats.users), emoji: '👥', color: '#8B5CF6' },
-            ].map(stat => (
-              <View key={stat.label} style={s.statCard}>
-                <Text style={{ fontSize: 28 }}>{stat.emoji}</Text>
-                <Text style={[s.statValue, { color: stat.color }]}>{stat.value}</Text>
-                <Text style={s.statLabel}>{stat.label}</Text>
-              </View>
-            ))}
-          </View>
+          <Text style={s.sectionLabel}>TODAY (IST)</Text>
+          {todayData ? <OverviewKpis a={todayData} /> : <ActivityIndicator color={colors.adminAccent} style={{ marginVertical: spacing.lg }} />}
+
+          {todayData?.last7Days?.length ? (
+            <View style={s.card}>
+              <Text style={s.cardTitle}>GMV, last 7 days</Text>
+              <Bars
+                data={todayData.last7Days.map((d: any) => Math.round(d.value))}
+                labels={todayData.last7Days.map((d: any) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.weekday])}
+                highlight={todayData.last7Days.length - 1}
+                format={(v) => (v ? `₹${v >= 1000 ? `${Math.round(v / 100) / 10}k` : v}` : '')}
+              />
+            </View>
+          ) : null}
 
           <View style={s.card}>
-            <Text style={s.cardTitle}>🔥 Today's Live Orders</Text>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.sm }}>
+              <Text style={s.cardTitle}>Latest orders</Text>
+              <TouchableOpacity onPress={() => setActiveTab('orders')}>
+                <Text style={{ color: colors.adminAccentText, fontWeight: '700', fontSize: 12 }}>See all</Text>
+              </TouchableOpacity>
+            </View>
             {orders.slice(0, 5).map((o: any) => {
               const id = (o.id || o._id || '').slice(-6).toUpperCase();
-              const st = o.order_status || 'unknown';
               return (
                 <View key={o.id || o._id} style={[s.row, { marginBottom: spacing.sm }]}>
                   <View style={{ flex: 1 }}>
-                    <Text style={s.rowTitle}>#{id}</Text>
-                    <Text style={s.rowSub}>{o.delivery_address || 'No address'}</Text>
+                    <Text style={s.rowTitle}>#{id} · {o.store_name || 'Store'}</Text>
+                    <Text style={s.rowSub} numberOfLines={1}>₹{o.total_amount || 0} · {o.delivery_address || 'No address'}</Text>
                   </View>
-                  <View style={[s.badge, { backgroundColor: (STATUS_COLORS[st] || '#666') + '22' }]}>
-                    <Text style={[s.badgeText, { color: STATUS_COLORS[st] || '#999' }]}>{st.replace(/_/g, ' ')}</Text>
-                  </View>
+                  <StatusPill status={o.order_status || 'pending'} />
                 </View>
               );
             })}
             {orders.length === 0 && <Text style={s.empty}>No orders yet</Text>}
           </View>
+        </ScrollView>
+      )}
 
+      {activeTab === 'more' && (
+        <ScrollView contentContainerStyle={s.page}>
+          {MORE_PAGES.map((pg) => (
+            <TouchableOpacity key={pg.key} style={s.moreRow} onPress={() => setActiveTab(pg.key)} activeOpacity={0.8}>
+              <View style={s.moreIcon}><Ionicons name={pg.icon} size={18} color={colors.adminAccentText} /></View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.rowTitle}>{pg.label}</Text>
+                <Text style={s.rowSub}>{pg.sub}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={colors.textSubtle} />
+            </TouchableOpacity>
+          ))}
+          <TouchableOpacity
+            style={[s.moreRow, { marginTop: spacing.md }]}
+            onPress={() => Alert.alert('Sign out', 'Are you sure?', [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Sign out', style: 'destructive', onPress: logout },
+            ])}
+          >
+            <View style={[s.moreIcon, { backgroundColor: colors.errorGlow }]}><Ionicons name="log-out-outline" size={18} color={colors.errorText} /></View>
+            <Text style={[s.rowTitle, { flex: 1, color: colors.errorText }]}>Sign out</Text>
+          </TouchableOpacity>
+        </ScrollView>
+      )}
+
+      {activeTab === 'fees' && (
+        <ScrollView contentContainerStyle={s.page}>
           <View style={s.card}>
-            <Text style={s.cardTitle}>💸 Fees & Charges</Text>
+            <Text style={s.cardTitle}>Fees & Charges</Text>
             <Text style={[s.rowSub, { marginBottom: spacing.md }]}>
               Manage delivery fee, platform fee, and other charges. These are applied to ALL customer orders.
             </Text>
@@ -406,7 +448,7 @@ const AdminDashboardScreen = () => {
                   }}
                   style={{ padding: 8 }}
                 >
-                  <Text style={{ color: '#EF4444', fontSize: 18, fontWeight: '700' }}>✕</Text>
+                  <Ionicons name="close-circle" size={20} color={colors.errorText} />
                 </TouchableOpacity>
               </View>
             ))}
@@ -477,7 +519,7 @@ const AdminDashboardScreen = () => {
                     value: Number(f.value) || 0,
                   }));
                   await adminApi.saveFees(listToSave);
-                  Alert.alert('✅ Saved', 'Fees updated successfully. All customers will see the new charges.');
+                  Alert.alert('Saved', 'Fees updated successfully. All customers will see the new charges.');
                 } catch (e: any) {
                   Alert.alert('Error', e.message || 'Failed to save fees.');
                 } finally {
@@ -487,384 +529,51 @@ const AdminDashboardScreen = () => {
             >
               {savingFees
                 ? <ActivityIndicator color="#fff" />
-                : <Text style={s.addBtnText}>💾 Save All Fees</Text>}
+                : <Text style={s.addBtnText}>Save All Fees</Text>}
             </TouchableOpacity>
           </View>
 
-          <View style={s.card}>
-            <Text style={s.cardTitle}>🏪 Registered Stores ({stores.length})</Text>
-            {stores.slice(0, 5).map((st: any) => (
-              <View key={st.id || st._id} style={[s.row, { marginBottom: spacing.sm }]}>
-                <View style={{ flex: 1 }}>
-                  <Text style={s.rowTitle}>{st.name}</Text>
-                  <Text style={s.rowSub}>{st.college_name || 'No college'}</Text>
-                </View>
-                <View style={[s.badge, { backgroundColor: st.is_open ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)' }]}>
-                  <Text style={{ fontSize: 11, fontWeight: '700', color: st.is_open ? '#10B981' : '#EF4444' }}>
-                    {st.is_open ? 'OPEN' : 'CLOSED'}
-                  </Text>
-                </View>
-              </View>
-            ))}
-          </View>
-
-          <TouchableOpacity
-            style={[s.card, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}
-            onPress={async () => {
-              try {
-                const res = await adminApi.flushCache();
-                Alert.alert('✅ Cache Cleared', 'Colleges, banners and stores cache has been flushed. Changes will now appear immediately in the app.');
-              } catch (e: any) {
-                Alert.alert('Error', e.message || 'Failed to flush cache.');
-              }
-            }}>
-            <View>
-              <Text style={s.cardTitle}>🔄 Flush App Cache</Text>
-              <Text style={s.rowSub}>Force refresh colleges, banners & stores in customer app</Text>
-            </View>
-            <Text style={{ color: colors.adminAccent, fontSize: 20 }}>→</Text>
-          </TouchableOpacity>
         </ScrollView>
       )}
 
-      {/* ─── 8-PILLAR METRICS & ANALYTICS TAB ─── */}
       {activeTab === 'analytics' && (
         <ScrollView contentContainerStyle={s.page}
           refreshControl={<RefreshControl refreshing={analyticsLoading} onRefresh={() => fetchAnalytics()} tintColor={colors.adminAccent} />}>
-
-          {/* GLOBAL DATE FILTERS */}
-          <View style={{ marginBottom: spacing.md }}>
-            <Text style={{ color: colors.textMuted, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', marginBottom: 6 }}>
-              📅 Global Time Filter
-            </Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-              {[
-                { key: 'today', label: 'Today' },
-                { key: 'yesterday', label: 'Yesterday' },
-                { key: 'this_week', label: 'This Week' },
-                { key: 'last_week', label: 'Last Week' },
-                { key: 'this_month', label: 'This Month' },
-                { key: 'last_month', label: 'Last Month' },
-                { key: 'all', label: 'All Time' },
-              ].map(f => (
-                <TouchableOpacity
-                  key={f.key}
-                  style={[s.filterChip, analyticsDateRange === f.key && s.filterChipActive]}
-                  onPress={() => {
-                    setAnalyticsDateRange(f.key);
-                    fetchAnalytics(f.key, analyticsStoreFilter);
-                  }}
-                >
-                  <Text style={[s.filterChipText, analyticsDateRange === f.key && s.filterChipTextActive]}>
-                    {f.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </View>
-
-          {/* STORE FILTER */}
-          <View style={{ marginBottom: spacing.lg }}>
-            <Text style={{ color: colors.textMuted, fontSize: 11, fontWeight: '700', textTransform: 'uppercase', marginBottom: 6 }}>
-              🏪 Store Filter
-            </Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, marginBottom: spacing.sm }}>
+            {RANGES.map(f => (
               <TouchableOpacity
-                style={[s.filterChip, analyticsStoreFilter === 'all' && s.filterChipActive]}
-                onPress={() => {
-                  setAnalyticsStoreFilter('all');
-                  fetchAnalytics(analyticsDateRange, 'all');
-                }}
+                key={f.key}
+                style={[s.filterChip, analyticsDateRange === f.key && s.filterChipActive]}
+                onPress={() => { setAnalyticsDateRange(f.key); fetchAnalytics(f.key, analyticsStoreFilter); }}
               >
-                <Text style={[s.filterChipText, analyticsStoreFilter === 'all' && s.filterChipTextActive]}>All Stores</Text>
-              </TouchableOpacity>
-              {stores.map(st => {
-                const sId = st.id || st._id;
-                return (
-                  <TouchableOpacity
-                    key={sId}
-                    style={[s.filterChip, analyticsStoreFilter === sId && s.filterChipActive]}
-                    onPress={() => {
-                      setAnalyticsStoreFilter(sId);
-                      fetchAnalytics(analyticsDateRange, sId);
-                    }}
-                  >
-                    <Text style={[s.filterChipText, analyticsStoreFilter === sId && s.filterChipTextActive]}>
-                      {st.name}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </View>
-
-          {/* CATEGORY SWITCHER (8 METRICS) */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: spacing.lg }} contentContainerStyle={{ gap: 8 }}>
-            {[
-              { key: 'orders', label: '1. Orders 📦' },
-              { key: 'customers', label: '2. Customers 👥' },
-              { key: 'delivery', label: '3. Delivery 🛵' },
-              { key: 'store', label: '4. Stores 🏪' },
-              { key: 'finance', label: '5. Finance 💰' },
-              { key: 'growth', label: '6. Growth 🚀' },
-              { key: 'live', label: '7. Live Ops 🔥' },
-              { key: 'targets', label: '8. Targets 🎯' },
-            ].map(cat => (
-              <TouchableOpacity
-                key={cat.key}
-                style={[s.tab, analyticsCategory === cat.key && s.tabActive, { borderRadius: 12, paddingVertical: 8 }]}
-                onPress={() => setAnalyticsCategory(cat.key)}
-              >
-                <Text style={[s.tabText, analyticsCategory === cat.key && s.tabTextActive, { fontWeight: '700' }]}>
-                  {cat.label}
-                </Text>
+                <Text style={[s.filterChipText, analyticsDateRange === f.key && s.filterChipTextActive]}>{f.label}</Text>
               </TouchableOpacity>
             ))}
           </ScrollView>
-
-          {analyticsLoading && (
-            <View style={{ paddingVertical: 30, alignItems: 'center' }}>
-              <ActivityIndicator color={colors.adminAccent} size="small" />
-              <Text style={{ color: colors.textMuted, marginTop: 8, fontSize: 13 }}>Recalculating metrics...</Text>
-            </View>
-          )}
-
-          {/* 1. ORDERS METRICS */}
-          {analyticsCategory === 'orders' && (
-            <View>
-              <View style={s.card}>
-                <Text style={s.cardTitle}>📦 Order Volumes & Breakdown</Text>
-                <View style={s.statsGrid}>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#F59E0B' }]}>{analyticsData?.orders?.totalOrdersPlaced ?? 0}</Text><Text style={s.statLabel}>Total Placed</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#10B981' }]}>{analyticsData?.orders?.completedOrders ?? 0}</Text><Text style={s.statLabel}>Completed</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#3B82F6' }]}>{analyticsData?.orders?.acceptedOrders ?? 0}</Text><Text style={s.statLabel}>Accepted</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#8B5CF6' }]}>{analyticsData?.orders?.preparingOrders ?? 0}</Text><Text style={s.statLabel}>Preparing</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#EC4899' }]}>{analyticsData?.orders?.readyOrders ?? 0}</Text><Text style={s.statLabel}>Ready Pickup</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#06B6D4' }]}>{analyticsData?.orders?.outForDeliveryOrders ?? 0}</Text><Text style={s.statLabel}>Out for Delivery</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#EF4444' }]}>{analyticsData?.orders?.cancelledOrders ?? 0}</Text><Text style={s.statLabel}>Cancelled</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#EF4444' }]}>{analyticsData?.orders?.cancellationRate ?? '0'}%</Text><Text style={s.statLabel}>Cancel Rate</Text></View>
-                </View>
-              </View>
-
-              <View style={s.card}>
-                <Text style={s.cardTitle}>📊 Order Value & Basket Size</Text>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.borderColor }}>
-                  <Text style={{ color: colors.textMuted }}>Average Order Value (AOV)</Text>
-                  <Text style={{ color: colors.textMain, fontWeight: '700' }}>₹{analyticsData?.orders?.averageOrderValue ?? 0}</Text>
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8 }}>
-                  <Text style={{ color: colors.textMuted }}>Average Items per Order</Text>
-                  <Text style={{ color: colors.textMain, fontWeight: '700' }}>{analyticsData?.orders?.averageItemsPerOrder ?? '0.0'} items</Text>
-                </View>
-              </View>
-
-              <View style={s.card}>
-                <Text style={s.cardTitle}>📅 Orders by Weekday</Text>
-                {Object.entries(analyticsData?.orders?.ordersByWeekday || { Mon: 0, Tue: 0, Wed: 0, Thu: 0, Fri: 0, Sat: 0, Sun: 0 }).map(([day, cnt]) => (
-                  <View key={day} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6, borderBottomWidth: 1, borderColor: 'rgba(255,255,255,0.05)' }}>
-                    <Text style={{ color: colors.textMain, fontWeight: '600' }}>{day}</Text>
-                    <Text style={{ color: colors.adminAccent, fontWeight: '700' }}>{String(cnt)} orders</Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-          )}
-
-          {/* 2. CUSTOMERS METRICS */}
-          {analyticsCategory === 'customers' && (
-            <View>
-              <View style={s.card}>
-                <Text style={s.cardTitle}>👥 Customer Base & Retention</Text>
-                <View style={s.statsGrid}>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#8B5CF6' }]}>{analyticsData?.customers?.totalRegisteredUsers ?? stats.users}</Text><Text style={s.statLabel}>Registered</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#10B981' }]}>{analyticsData?.customers?.uniqueOrderingCustomers ?? 0}</Text><Text style={s.statLabel}>Unique Buyers</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#3B82F6' }]}>{analyticsData?.customers?.repeatCustomers ?? 0}</Text><Text style={s.statLabel}>Repeat Buyers</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#F59E0B' }]}>{analyticsData?.customers?.repeatRate ?? '0'}%</Text><Text style={s.statLabel}>Repeat Rate</Text></View>
-                </View>
-              </View>
-
-              <View style={s.card}>
-                <Text style={s.cardTitle}>⚡ Active Customer Velocity</Text>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.borderColor }}>
-                  <Text style={{ color: colors.textMuted }}>Daily Active Buyers (1d)</Text>
-                  <Text style={{ color: colors.textMain, fontWeight: '700' }}>{analyticsData?.customers?.activeDaily ?? 0}</Text>
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.borderColor }}>
-                  <Text style={{ color: colors.textMuted }}>Weekly Active Buyers (7d)</Text>
-                  <Text style={{ color: colors.textMain, fontWeight: '700' }}>{analyticsData?.customers?.activeWeekly ?? 0}</Text>
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.borderColor }}>
-                  <Text style={{ color: colors.textMuted }}>Monthly Active Buyers (30d)</Text>
-                  <Text style={{ color: colors.textMain, fontWeight: '700' }}>{analyticsData?.customers?.activeMonthly ?? 0}</Text>
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.borderColor }}>
-                  <Text style={{ color: colors.textMuted }}>Signup-to-Order Conversion</Text>
-                  <Text style={{ color: '#10B981', fontWeight: '700' }}>{analyticsData?.customers?.conversionRate ?? '0'}%</Text>
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8 }}>
-                  <Text style={{ color: colors.textMuted }}>Orders per Active Customer</Text>
-                  <Text style={{ color: colors.textMain, fontWeight: '700' }}>{analyticsData?.customers?.ordersPerActiveCustomer ?? '1.0'}</Text>
-                </View>
-              </View>
-            </View>
-          )}
-
-          {/* 3. DELIVERY METRICS */}
-          {analyticsCategory === 'delivery' && (
-            <View>
-              <View style={s.card}>
-                <Text style={s.cardTitle}>🛵 Fleet & SLA Performance</Text>
-                <View style={s.statsGrid}>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#F59E0B' }]}>{analyticsData?.delivery?.totalRiders ?? 0}</Text><Text style={s.statLabel}>Active Riders</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#10B981' }]}>{analyticsData?.delivery?.completedDeliveries ?? 0}</Text><Text style={s.statLabel}>Completed</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#3B82F6' }]}>{analyticsData?.delivery?.onTimeDeliveryRate ?? '95'}%</Text><Text style={s.statLabel}>On-Time Rate</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#8B5CF6' }]}>{analyticsData?.delivery?.ordersPerRider ?? '0'}</Text><Text style={s.statLabel}>Orders/Rider</Text></View>
-                </View>
-              </View>
-
-              <View style={s.card}>
-                <Text style={s.cardTitle}>⏱️ Turnaround & Payouts</Text>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.borderColor }}>
-                  <Text style={{ color: colors.textMuted }}>Average Delivery Time</Text>
-                  <Text style={{ color: colors.textMain, fontWeight: '700' }}>{analyticsData?.delivery?.avgDeliveryTime ?? '18 mins'}</Text>
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.borderColor }}>
-                  <Text style={{ color: colors.textMuted }}>Average Store Prep Time</Text>
-                  <Text style={{ color: colors.textMain, fontWeight: '700' }}>{analyticsData?.delivery?.avgPrepTime ?? '12 mins'}</Text>
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.borderColor }}>
-                  <Text style={{ color: colors.textMuted }}>Estimated Rider Payouts</Text>
-                  <Text style={{ color: '#F59E0B', fontWeight: '700' }}>₹{analyticsData?.delivery?.riderEstimatedPayout ?? 0}</Text>
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8 }}>
-                  <Text style={{ color: colors.textMuted }}>Average Payout per Delivery</Text>
-                  <Text style={{ color: colors.textMain, fontWeight: '700' }}>₹{analyticsData?.delivery?.avgPayoutPerDelivery ?? 10}</Text>
-                </View>
-              </View>
-            </View>
-          )}
-
-          {/* 4. STORE PERFORMANCE */}
-          {analyticsCategory === 'store' && (
-            <View>
-              <View style={s.card}>
-                <Text style={s.cardTitle}>🏪 Store Operations Breakdown</Text>
-                <Text style={[s.rowSub, { marginBottom: spacing.md }]}>Total Active Outlets: {analyticsData?.storePerformance?.totalActiveStores ?? stores.length}</Text>
-                {Object.entries(analyticsData?.storePerformance?.storeStats || {}).map(([sName, stat]: [string, any]) => (
-                  <View key={sName} style={{ paddingVertical: 10, borderBottomWidth: 1, borderColor: colors.borderColor }}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
-                      <Text style={{ color: colors.textMain, fontWeight: '700', fontSize: 14 }}>{sName}</Text>
-                      <Text style={{ color: '#10B981', fontWeight: '700' }}>₹{stat.sales}</Text>
-                    </View>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                      <Text style={{ color: colors.textMuted, fontSize: 12 }}>Orders: {stat.totalOrders} (Delivered: {stat.delivered})</Text>
-                      <Text style={{ color: colors.adminAccent, fontSize: 12, fontWeight: '600' }}>Acceptance: {stat.acceptanceRate}%</Text>
-                    </View>
-                  </View>
-                ))}
-              </View>
-            </View>
-          )}
-
-          {/* 5. FINANCE METRICS */}
-          {analyticsCategory === 'finance' && (
-            <View>
-              <View style={s.card}>
-                <Text style={s.cardTitle}>💰 Financial Statement & Platform Earnings</Text>
-                <View style={s.statsGrid}>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#10B981' }]}>₹{fmt(analyticsData?.finance?.gmv ?? 0)}</Text><Text style={s.statLabel}>Delivered GMV</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#8B5CF6' }]}>₹{fmt(analyticsData?.finance?.totalContribution ?? 0)}</Text><Text style={s.statLabel}>Net Margin</Text></View>
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.borderColor }}>
-                  <Text style={{ color: colors.textMuted }}>Platform Fees Collected (Delivered Only)</Text>
-                  <Text style={{ color: colors.textMain, fontWeight: '700' }}>₹{analyticsData?.finance?.platformFeesCollected ?? 0}</Text>
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.borderColor }}>
-                  <Text style={{ color: colors.textMuted }}>Delivery Fees Collected</Text>
-                  <Text style={{ color: colors.textMain, fontWeight: '700' }}>₹{analyticsData?.finance?.deliveryFeesCollected ?? 0}</Text>
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.borderColor }}>
-                  <Text style={{ color: colors.textMuted }}>Discounts & Coupons Funded</Text>
-                  <Text style={{ color: '#EF4444', fontWeight: '700' }}>-₹{analyticsData?.finance?.zappitDiscounts ?? 0}</Text>
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8 }}>
-                  <Text style={{ color: colors.textMuted }}>Net Platform Earnings per Order</Text>
-                  <Text style={{ color: colors.adminAccent, fontWeight: '700', fontSize: 16 }}>₹{analyticsData?.finance?.contributionPerOrder ?? 0}</Text>
-                </View>
-              </View>
-            </View>
-          )}
-
-          {/* 6. GROWTH & MARKETING */}
-          {analyticsCategory === 'growth' && (
-            <View>
-              <View style={s.card}>
-                <Text style={s.cardTitle}>🚀 Growth & Acquisition</Text>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.borderColor }}>
-                  <Text style={{ color: colors.textMuted }}>Campus Students Reached (Est)</Text>
-                  <Text style={{ color: colors.textMain, fontWeight: '700' }}>{analyticsData?.growth?.estimatedStudentsReached ?? 0}</Text>
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.borderColor }}>
-                  <Text style={{ color: colors.textMuted }}>Orders with Coupons / Referrals</Text>
-                  <Text style={{ color: colors.adminAccent, fontWeight: '700' }}>{analyticsData?.growth?.couponUsageCount ?? 0}</Text>
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.borderColor }}>
-                  <Text style={{ color: colors.textMuted }}>Est. Referral Orders</Text>
-                  <Text style={{ color: '#F59E0B', fontWeight: '700' }}>{analyticsData?.growth?.referralUsage ?? 0}</Text>
-                </View>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8 }}>
-                  <Text style={{ color: colors.textMuted }}>Customer Acquisition Cost (CAC)</Text>
-                  <Text style={{ color: '#10B981', fontWeight: '700' }}>₹{analyticsData?.growth?.cac ?? 0}</Text>
-                </View>
-              </View>
-            </View>
-          )}
-
-          {/* 7. LIVE OPERATIONS */}
-          {analyticsCategory === 'live' && (
-            <View>
-              <View style={s.card}>
-                <Text style={s.cardTitle}>🔥 Live Operations (Today)</Text>
-                <View style={s.statsGrid}>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#F59E0B' }]}>{analyticsData?.liveOperations?.ordersReceivedToday ?? 0}</Text><Text style={s.statLabel}>Received Today</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#10B981' }]}>{analyticsData?.liveOperations?.completedOrdersToday ?? 0}</Text><Text style={s.statLabel}>Completed</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#EF4444' }]}>{analyticsData?.liveOperations?.liveAwaitingAcceptance ?? 0}</Text><Text style={s.statLabel}>Pending Accept</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#3B82F6' }]}>{analyticsData?.liveOperations?.livePreparing ?? 0}</Text><Text style={s.statLabel}>In Kitchen</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#8B5CF6' }]}>{analyticsData?.liveOperations?.liveReady ?? 0}</Text><Text style={s.statLabel}>Ready Pickup</Text></View>
-                  <View style={s.statCard}><Text style={[s.statValue, { color: '#06B6D4' }]}>{analyticsData?.liveOperations?.liveOutForDelivery ?? 0}</Text><Text style={s.statLabel}>Out for Delivery</Text></View>
-                </View>
-              </View>
-            </View>
-          )}
-
-          {/* 8. TARGETS & ALERTS */}
-          {analyticsCategory === 'targets' && (
-            <View>
-              <View style={s.card}>
-                <Text style={s.cardTitle}>🎯 Operational Targets & Thresholds</Text>
-                {[
-                  { label: 'Daily Order Target', target: '100 orders', status: 'In Progress' },
-                  { label: 'Weekly Order Target', target: '700 orders', status: 'In Progress' },
-                  { label: 'Monthly Active Customers', target: '500 users', status: 'Active' },
-                  { label: 'Target Repeat Rate', target: '40.0%', status: 'Healthy' },
-                  { label: 'Max Cancellation Rate Allowed', target: '5.0%', status: 'Within Limits' },
-                  { label: 'Min On-Time Delivery Rate', target: '95.0%', status: 'Target Met' },
-                  { label: 'Target Order Value (AOV)', target: '₹180', status: 'Tracked' },
-                ].map((t, idx) => (
-                  <View key={idx} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.borderColor }}>
-                    <View>
-                      <Text style={{ color: colors.textMain, fontWeight: '600' }}>{t.label}</Text>
-                      <Text style={{ color: colors.textMuted, fontSize: 12 }}>Target: {t.target}</Text>
-                    </View>
-                    <View style={[s.badge, { backgroundColor: 'rgba(16,185,129,0.15)', alignSelf: 'center' }]}>
-                      <Text style={{ color: '#10B981', fontSize: 11, fontWeight: '700' }}>{t.status}</Text>
-                    </View>
-                  </View>
-                ))}
-              </View>
-            </View>
-          )}
-
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, marginBottom: spacing.md }}>
+            {[{ id: 'all', name: 'All stores' }, ...stores].map((st: any) => {
+              const sId = st.id || st._id;
+              return (
+                <TouchableOpacity
+                  key={sId}
+                  style={[s.filterChip, analyticsStoreFilter === sId && s.filterChipActive]}
+                  onPress={() => { setAnalyticsStoreFilter(sId); fetchAnalytics(analyticsDateRange, sId); }}
+                >
+                  <Text style={[s.filterChipText, analyticsStoreFilter === sId && s.filterChipTextActive]}>{st.name}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+          {analyticsLoading && !analyticsData ? <ActivityIndicator color={colors.adminAccent} style={{ marginTop: spacing.xl }} /> : null}
+          {analyticsData ? (
+            <>
+              <OverviewKpis a={analyticsData} />
+              <AnalyticsBody a={analyticsData} rangeLabel={RANGES.find(x => x.key === analyticsDateRange)?.label || ''} />
+              <Text style={[s.rowSub, { textAlign: 'center', marginTop: spacing.sm }]}>
+                Days run midnight to midnight IST · {analyticsData.riders ?? 0} riders · ₹{analyticsData.payoutPerDelivery ?? 0} per delivery
+              </Text>
+            </>
+          ) : null}
         </ScrollView>
       )}
 
@@ -905,8 +614,8 @@ const AdminDashboardScreen = () => {
                       <Text style={[s.badgeText, { color: STATUS_COLORS[st] || '#999' }]}>{st.replace(/_/g, ' ')}</Text>
                     </View>
                   </View>
-                  {o.delivery_address ? <Text style={s.rowSub}>📍 {o.delivery_address}</Text> : null}
-                  <Text style={s.rowSub}>🏫 {o.college_name || o.college_id || '-'}  |  🏪 {o.store_name || '-'}</Text>
+                  {o.delivery_address ? <Text style={s.rowSub}>{o.delivery_address}</Text> : null}
+                  <Text style={s.rowSub}>{o.college_name || o.college_id || '-'} · {o.store_name || '-'}</Text>
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: spacing.sm, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.borderColor }}>
                     <Text style={{ color: colors.textMuted, fontSize: 13 }}>{items.length} item(s)</Text>
                     <Text style={{ color: colors.adminAccent, fontWeight: '700', fontSize: 15 }}>₹{total}</Text>
@@ -1027,7 +736,7 @@ const AdminDashboardScreen = () => {
               <View style={s.listCard}>
                 <View style={{ flex: 1 }}>
                   <Text style={[s.listTitle, { fontSize: 12, fontFamily: 'monospace' }]} numberOfLines={1}>{b.imageUrl || b.image || 'No image URL'}</Text>
-                  {b.coupon_code ? <Text style={s.rowSub}>🏷️ Coupon: {b.coupon_code}</Text> : null}
+                  {b.coupon_code ? <Text style={s.rowSub}>Coupon: {b.coupon_code}</Text> : null}
                 </View>
                 <View style={{ alignItems: 'flex-end', gap: 8 }}>
                   <Switch
@@ -1091,7 +800,7 @@ const AdminDashboardScreen = () => {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.adminAccent} />}>
 
           <View style={s.card}>
-            <Text style={s.cardTitle}>📢 Send Push Notification</Text>
+            <Text style={s.cardTitle}>Send Push Notification</Text>
             <Text style={[s.rowSub, { marginBottom: spacing.md }]}>
               Send a notification to all customers, or target a specific college.
             </Text>
@@ -1101,7 +810,7 @@ const AdminDashboardScreen = () => {
               style={s.formInput}
               value={notifTitle}
               onChangeText={setNotifTitle}
-              placeholder="e.g. 🎉 Special Offer Today!"
+              placeholder="e.g. Special Offer Today!"
               placeholderTextColor={colors.textMuted}
             />
 
@@ -1120,7 +829,7 @@ const AdminDashboardScreen = () => {
               <TouchableOpacity
                 style={[s.chip, !notifCollege && s.chipActive]}
                 onPress={() => setNotifCollege('')}>
-                <Text style={[s.chipText, !notifCollege && s.chipTextActive]}>🌍 All Colleges</Text>
+                <Text style={[s.chipText, !notifCollege && s.chipTextActive]}>All Colleges</Text>
               </TouchableOpacity>
               {colleges.map(col => {
                 const cId = col.id || col._id;
@@ -1128,7 +837,7 @@ const AdminDashboardScreen = () => {
                   <TouchableOpacity key={cId}
                     style={[s.chip, notifCollege === cId && s.chipActive]}
                     onPress={() => setNotifCollege(notifCollege === cId ? '' : cId)}>
-                    <Text style={[s.chipText, notifCollege === cId && s.chipTextActive]}>🎓 {col.name}</Text>
+                    <Text style={[s.chipText, notifCollege === cId && s.chipTextActive]}>{col.name}</Text>
                   </TouchableOpacity>
                 );
               })}
@@ -1147,7 +856,7 @@ const AdminDashboardScreen = () => {
                   );
                   if (res.success) {
                     Alert.alert(
-                      '✅ Notifications Sent!',
+                      'Notifications Sent!',
                       `Successfully sent to ${res.sent} user(s).\n${res.failed ? `${res.failed} failed.` : ''}`,
                     );
                     setNotifTitle('');
@@ -1164,7 +873,7 @@ const AdminDashboardScreen = () => {
               }}>
               {notifSending
                 ? <ActivityIndicator color={colors.adminAccent} />
-                : <Text style={[s.addBtnText, { fontSize: 15 }]}>📤 Send Notification</Text>
+                : <Text style={[s.addBtnText, { fontSize: 15 }]}>Send Notification</Text>
               }
             </TouchableOpacity>
           </View>
@@ -1181,13 +890,29 @@ const AdminDashboardScreen = () => {
       {activeTab === 'control' && (
         <ScrollView contentContainerStyle={s.page}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.adminAccent} />}>
+          <TouchableOpacity
+            style={[s.card, { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}
+            onPress={async () => {
+              try {
+                const res = await adminApi.flushCache();
+                Alert.alert('Cache Cleared', 'Colleges, banners and stores cache has been flushed. Changes will now appear immediately in the app.');
+              } catch (e: any) {
+                Alert.alert('Error', e.message || 'Failed to flush cache.');
+              }
+            }}>
+            <View>
+              <Text style={s.cardTitle}>Flush App Cache</Text>
+              <Text style={s.rowSub}>Force refresh colleges, banners & stores in customer app</Text>
+            </View>
+            <Text style={{ color: colors.adminAccent, fontSize: 20 }}>→</Text>
+          </TouchableOpacity>
 
           <View style={[s.card, {
             borderWidth: 2,
             borderColor: isMaintenance ? '#EF4444' : '#10B981',
             backgroundColor: isMaintenance ? 'rgba(239,68,68,0.06)' : 'rgba(16,185,129,0.06)',
           }]}>
-            <Text style={s.cardTitle}>🛑 Maintenance Mode</Text>
+            <Text style={s.cardTitle}>Maintenance Mode</Text>
             <Text style={[s.rowSub, { marginBottom: spacing.lg }]}>
               When ON, the customer app is blocked and shows a maintenance screen. Orders stop immediately.
             </Text>
@@ -1195,7 +920,7 @@ const AdminDashboardScreen = () => {
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.lg }}>
               <View style={{ flex: 1 }}>
                 <Text style={[s.listTitle, { color: isMaintenance ? '#EF4444' : '#10B981', fontSize: 18 }]}>
-                  {isMaintenance ? '🔴 Orders STOPPED' : '🟢 Orders OPEN'}
+                  {isMaintenance ? 'Orders STOPPED' : 'Orders OPEN'}
                 </Text>
                 <Text style={s.rowSub}>
                   {isMaintenance ? 'Customers see maintenance screen' : 'Customers can order normally'}
@@ -1209,7 +934,7 @@ const AdminDashboardScreen = () => {
                   try {
                     await adminApi.setMaintenance(val);
                     Alert.alert(
-                      val ? '🔴 Maintenance ON' : '🟢 Maintenance OFF',
+                      val ? 'Maintenance ON' : 'Maintenance OFF',
                       val ? 'Customer app is now blocked.' : 'Customer app is now accessible.'
                     );
                   } catch (e: any) {
@@ -1232,7 +957,7 @@ const AdminDashboardScreen = () => {
 
           {/* ── APP VERSION & APK RELEASE MANAGER ── */}
           <View style={[s.card, { borderWidth: 1.5, borderColor: colors.adminAccent, marginTop: spacing.lg }]}>
-            <Text style={s.cardTitle}>📱 App Version & APK Release Manager</Text>
+            <Text style={s.cardTitle}>App Version & APK Release Manager</Text>
             <Text style={[s.rowSub, { marginBottom: spacing.lg }]}>
               Control which version of the Android APK users must have. When you publish a new build, update the version below to require students to download it from your website.
             </Text>
@@ -1294,7 +1019,7 @@ const AdminDashboardScreen = () => {
                 setSavingAppVersion(true);
                 try {
                   await adminApi.saveAppVersionConfig(appVersionForm);
-                  Alert.alert('✅ Saved!', `App version config updated to v${appVersionForm.latestVersion}.`);
+                  Alert.alert('Saved!', `App version config updated to v${appVersionForm.latestVersion}.`);
                 } catch (err: any) {
                   Alert.alert('Error', err.message || 'Failed to save version config.');
                 } finally {
@@ -1318,7 +1043,6 @@ const AdminDashboardScreen = () => {
           <View style={s.modalContent}>
             <ScrollView showsVerticalScrollIndicator={false}>
               <Text style={s.modalTitle}>
-                {modalType === 'college' ? '🎓 ' : modalType === 'store' ? '🏪 ' : modalType === 'banner' ? '🖼️ ' : modalType === 'coupon' ? '🏷️ ' : '👤 '}
                 {formData.id ? 'Edit' : 'Add'} {modalType === 'storeOwner' ? 'Store Owner' : modalType.charAt(0).toUpperCase() + modalType.slice(1)}
               </Text>
 
@@ -1487,6 +1211,18 @@ const AdminDashboardScreen = () => {
           </View>
         </View>
       </Modal>
+      {/* BOTTOM NAV */}
+      <View style={s.bottomNav}>
+        {NAV.map(n => {
+          const on = n.key === activeTab || (n.key === 'more' && MORE_PAGES.some(pg => pg.key === activeTab));
+          return (
+            <TouchableOpacity key={n.key} style={s.navItem} onPress={() => setActiveTab(n.key)} accessibilityLabel={n.label}>
+              <Ionicons name={on ? n.iconOn : n.icon} size={21} color={on ? colors.adminAccentText : colors.textSubtle} />
+              <Text style={[s.navLabel, on && { color: colors.adminAccentText }]}>{n.label}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
     </SafeAreaView>
   );
 };
@@ -1494,7 +1230,23 @@ const AdminDashboardScreen = () => {
 // ── Styles ──
 const s = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bgColor },
-  topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.borderColor },
+  sectionLabel: { fontSize: 11, fontWeight: '700', color: colors.textSubtle, letterSpacing: 0.8, marginBottom: spacing.sm },
+  moreRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.cardBg, borderRadius: radius.lg,
+    borderWidth: 1, borderColor: colors.borderColor, padding: spacing.md, marginBottom: spacing.sm,
+  },
+  moreIcon: { width: 36, height: 36, borderRadius: radius.md, backgroundColor: colors.adminGlow, alignItems: 'center', justifyContent: 'center' },
+  backBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.raised, alignItems: 'center', justifyContent: 'center', marginRight: 10 },
+  livePill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: colors.successGlow, paddingHorizontal: 10, paddingVertical: 5, borderRadius: radius.full },
+  liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.success },
+  livePillText: { fontSize: 10, fontWeight: '800', color: colors.success, letterSpacing: 0.5 },
+  bottomNav: {
+    flexDirection: 'row', backgroundColor: colors.navBg, borderTopWidth: 1, borderTopColor: colors.divider,
+    paddingTop: 8, paddingBottom: 12,
+  },
+  navItem: { flex: 1, alignItems: 'center', gap: 3 },
+  navLabel: { fontSize: 10, fontWeight: '600', color: colors.textSubtle },
+  topBar: { borderTopWidth: 3, borderTopColor: colors.adminAccent, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: spacing.lg, paddingVertical: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.borderColor },
   topBarSubtitle: { fontSize: 11, color: colors.adminAccent, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 1 },
   topBarTitle: { ...typography.h2, color: colors.textMain },
   logoutBtn: { padding: 8 },
